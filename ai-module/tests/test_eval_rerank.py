@@ -1,4 +1,5 @@
-from eval.eval_rerank import evaluate_ranked, gate_result
+import pytest
+from eval.eval_rerank import evaluate_ranked, gate_result, summarize_records
 
 
 def test_evaluate_ranked_reports_first_rank_and_mrr():
@@ -29,3 +30,32 @@ def test_gate_result_accepts_all_thresholds():
 
     result = gate_result(baseline, rerank)
     assert result["passed"] is True
+
+def test_summarize_records_includes_precision_recall_and_p95():
+    row1 = evaluate_ranked([1, 9], {1, 2}, k=5)
+    row1["latency_ms"] = 10
+    row2 = evaluate_ranked([9, 2], {1, 2}, k=5)
+    row2["latency_ms"] = 20
+
+    summary = summarize_records([row1, row2], negative_empty=2, negative_total=2)
+
+    assert summary["p_at_5"] == 0.2
+    assert summary["recall_at_5"] == 0.5
+    assert summary["top1_hits"] == 1
+    assert summary["empty_rate"] == 1.0
+    assert summary["p95_ms"] == 20
+
+
+def test_gate_result_rejects_noop_mode():
+    baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 1.0, "mrr": 0.920, "top1_hits": 58, "empty_rate": 1.0,
+              "added_p95_ms": 100}
+
+    result = gate_result(baseline, rerank, reranker_enabled=False)
+    assert result["passed"] is False
+    assert "Noop" in result["reason"]
+
+
+def test_evaluate_ranked_rejects_non_positive_k():
+    with pytest.raises(ValueError, match="positive"):
+        evaluate_ranked([1], {1}, k=0)

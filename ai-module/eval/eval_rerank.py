@@ -51,8 +51,10 @@ def evaluate_ranked(ranked_ids, gold_ids, k=5):
     }
 
 
-def gate_result(baseline, rerank):
+def gate_result(baseline, rerank, reranker_enabled=True):
     reasons = []
+    if not reranker_enabled:
+        reasons.append("reranker is disabled; Noop mode is not model performance")
     if rerank["hit_at_5"] < baseline["hit_at_5"]:
         reasons.append("Hit@5 dropped")
     if rerank["mrr"] < baseline["mrr"] + 0.025:
@@ -106,6 +108,44 @@ def _collect(mode, keyword, gold):
     return metrics
 
 
+def summarize_records(rows, negative_empty=0, negative_total=0):
+    if not rows:
+        return {
+            "hit_at_5": 0.0,
+            "mrr": 0.0,
+            "top1_hits": 0,
+            "p_at_5": 0.0,
+            "recall_at_5": 0.0,
+            "empty_rate": negative_empty / max(1, negative_total),
+            "p95_ms": 0.0,
+        }
+    count = len(rows)
+    return {
+        "hit_at_5": sum(1.0 for row in rows if row["hit"]) / count,
+        "mrr": sum(row["mrr"] for row in rows) / count,
+        "top1_hits": sum(1 for row in rows if row["top1"]),
+        "p_at_5": sum(row["p_at_5"] for row in rows) / count,
+        "recall_at_5": sum(row["recall_at_5"] for row in rows) / count,
+        "empty_rate": negative_empty / max(1, negative_total),
+        "p95_ms": _p95([row["latency_ms"] for row in rows]),
+    }
+
+
+def _failure_samples(rows):
+    return [
+        {
+            "query": row["query"],
+            "label": row["label"],
+            "style": row["style"],
+            "first_rank": row["first_rank"],
+            "hit": row["hit"],
+            "top": row["top"],
+        }
+        for row in rows
+        if not row["top1"]
+    ]
+
+
 def _p95(values):
     if not values:
         return 0.0
@@ -122,9 +162,16 @@ def main():
 
     for item in QUERY_SET:
         keyword = production_keyword(item["subcategory"], "槽位有值(schema键)")
-        gold = gold_by_label.get(category_label(item["major"], item["subcategory"]), set())
+        label = category_label(item["major"], item["subcategory"])
+        gold = gold_by_label.get(label, set())
         for mode in modes:
-            records[mode].append(_collect(mode, keyword, gold))
+            row = _collect(mode, keyword, gold)
+            row.update({
+                "query": item["query"],
+                "label": label,
+                "style": item["style"],
+            })
+            records[mode].append(row)
 
     for item in NEGATIVE_SET:
         for mode in modes:
@@ -132,16 +179,10 @@ def main():
             if not metrics["top"]:
                 negatives[mode] += 1
 
-    summaries = {}
-    for mode in modes:
-        rows = records[mode]
-        summaries[mode] = {
-            "hit_at_5": sum(1.0 for row in rows if row["hit"]) / len(rows),
-            "mrr": sum(row["mrr"] for row in rows) / len(rows),
-            "top1_hits": sum(1 for row in rows if row["top1"]),
-            "empty_rate": negatives[mode] / max(1, len(NEGATIVE_SET)),
-            "p95_ms": _p95([row["latency_ms"] for row in rows]),
-        }
+    summaries = {
+        mode: summarize_records(records[mode], negatives[mode], len(NEGATIVE_SET))
+        for mode in modes
+    }
 
     baseline_p95 = summaries["baseline"]["p95_ms"]
     summaries["expanded"]["added_p95_ms"] = max(
@@ -151,14 +192,28 @@ def main():
         0.0, summaries["rerank"]["p95_ms"] - baseline_p95
     )
 
-    gate = gate_result(summaries["baseline"], summaries["rerank"])
+    gate = gate_result(
+        summaries["baseline"],
+        summaries["rerank"],
+        reranker_enabled=RERANK_ENABLED,
+    )
     payload = {
         "date": "2026-11-27",
         "rerank_enabled": RERANK_ENABLED,
+        "model_mode": "http" if RERANK_ENABLED else "noop",
         "candidate_k": RERANK_CANDIDATE_K,
         "final_k": RERANK_FINAL_K,
         "model": RERANK_MODEL,
+        "counts": {
+            "case_count": sum(len(ids) for ids in gold_by_label.values()),
+            "query_count": len(QUERY_SET),
+            "negative_count": len(NEGATIVE_SET),
+        },
         "summaries": summaries,
+        "failure_samples": {
+            mode: _failure_samples(records[mode])
+            for mode in modes
+        },
         "gate": gate,
     }
     out = Path(_AI_ROOT) / "db" / "eval_rerank_output.json"
