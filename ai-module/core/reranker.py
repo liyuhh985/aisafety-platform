@@ -45,8 +45,11 @@ def safe_rerank(reranker, query: str, candidates: list[dict], final_k: int,
     except Exception:
         return candidates[:final_k]
 
+    if not isinstance(ranked, list) or any(not isinstance(item, dict) for item in ranked):
+        return candidates[:final_k]
+
     original_ids = _candidate_ids(candidates)
-    ranked_ids = _candidate_ids(ranked) if isinstance(ranked, list) else []
+    ranked_ids = _candidate_ids(ranked)
     original_set = set(original_ids)
 
     if (not ranked_ids or len(ranked_ids) != len(set(ranked_ids))

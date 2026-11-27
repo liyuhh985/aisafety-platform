@@ -29,6 +29,11 @@ class ErrorReranker:
         raise RuntimeError("reranker unavailable")
 
 
+class MixedMalformedReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [candidates[0], "not-a-candidate"]
+
+
 class CancelledReranker:
     def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
         raise StreamCancelled()
@@ -74,6 +79,11 @@ def test_safe_rerank_falls_back_on_empty_result():
 
 def test_safe_rerank_falls_back_on_exception():
     result = safe_rerank(ErrorReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in result] == [1, 2]
+
+
+def test_safe_rerank_falls_back_on_mixed_non_dict_result():
+    result = safe_rerank(MixedMalformedReranker(), "q", candidates(), 2)
     assert [item["id"] for item in result] == [1, 2]
 
 
