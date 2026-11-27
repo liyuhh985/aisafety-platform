@@ -1,0 +1,82 @@
+import pytest
+
+from core.cancellation import StreamCancelled
+from core.reranker import NoopReranker, safe_rerank
+
+
+class StubReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [candidates[1], candidates[0]][:final_k]
+
+
+class BadIdReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [{"id": 999, "title": "unknown"}]
+
+
+class DuplicateReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [candidates[0], candidates[0]]
+
+
+class EmptyReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return []
+
+
+class ErrorReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        raise RuntimeError("reranker unavailable")
+
+
+class CancelledReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        raise StreamCancelled()
+
+
+def candidates():
+    return [
+        {"id": 1, "title": "one"},
+        {"id": 2, "title": "two"},
+        {"id": 3, "title": "three"},
+    ]
+
+
+def test_noop_reranker_returns_first_final_k():
+    result = NoopReranker().rerank("q", candidates(), 2)
+    assert [item["id"] for item in result] == [1, 2]
+
+
+def test_safe_rerank_accepts_valid_reordering():
+    result = safe_rerank(StubReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in result] == [2, 1]
+
+
+def test_safe_rerank_falls_back_on_unknown_id():
+    result = safe_rerank(BadIdReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in result] == [1, 2]
+
+
+def test_safe_rerank_falls_back_on_duplicate_id():
+    result = safe_rerank(DuplicateReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in result] == [1, 2]
+
+
+def test_safe_rerank_fills_remaining_slots_from_original_order():
+    result = safe_rerank(NoopReranker(), "q", candidates(), 3)
+    assert [item["id"] for item in result] == [1, 2, 3]
+
+
+def test_safe_rerank_falls_back_on_empty_result():
+    result = safe_rerank(EmptyReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in result] == [1, 2]
+
+
+def test_safe_rerank_falls_back_on_exception():
+    result = safe_rerank(ErrorReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in result] == [1, 2]
+
+
+def test_safe_rerank_propagates_cancellation():
+    with pytest.raises(StreamCancelled):
+        safe_rerank(CancelledReranker(), "q", candidates(), 2)
