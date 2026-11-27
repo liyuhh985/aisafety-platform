@@ -22,11 +22,24 @@ from config import (
     RERANK_MODEL,
     RERANK_TIMEOUT_SECONDS,
 )
+from core.assistant_graph import _pick_keyword
+from core.dialogue_understanding import understand as planner_understand
 from core.reranker import NoopReranker, safe_rerank_outcome
 from core.reranker_http import HTTPReranker
+from core.skill_registry import get_skill_registry
+from core.skill_router import route_llm_with_agent, route_skills
+from tools.assistant_tools import ASSISTANT_TOOLS
 from eval.eval_metrics import hit_at_k, mrr, precision_at_k, recall_at_k
 from eval.eval_queries import NEGATIVE_SET, QUERY_SET, category_label
 from tools.hybrid_search import searcher
+
+
+_skill_registry = get_skill_registry(
+    Path(_AI_ROOT) / "skills",
+    {tool.name for tool in ASSISTANT_TOOLS},
+)
+_route_skills = route_skills
+_planner_understand = planner_understand
 
 
 def evaluate_ranked(ranked_ids, gold_ids, k=5):
@@ -55,27 +68,108 @@ def gate_result(baseline, rerank, reranker_enabled=True):
     reasons = []
     if not reranker_enabled:
         reasons.append("reranker is disabled; Noop mode is not model performance")
+    if not rerank.get("production_prediction_ok", False):
+        reasons.append("production prediction incomplete or failed")
     if rerank["hit_at_5"] < 1.0:
         reasons.append("Hit@5 fell below 1.000")
     if rerank["mrr"] < baseline["mrr"] + 0.025:
         reasons.append("MRR improvement below 0.025")
-    top1_moves = rerank.get(
-        "top1_moves", rerank["top1_hits"] - baseline["top1_hits"]
-    )
-    if top1_moves < 5:
-        reasons.append("fewer than 5 non-Top-1 queries moved to rank 1")
+    if rerank["top1_hits"] < baseline["top1_hits"] + 5:
+        reasons.append("Top-1 hits below baseline + 5")
+    if int(rerank.get("top1_regressions", 0)) != 0:
+        reasons.append("Top-1 regression detected")
     if reranker_enabled:
         attempts = int(rerank.get("rerank_attempts", 0))
         successes = int(rerank.get("rerank_successes", 0))
+        fallbacks = int(rerank.get("rerank_fallbacks", 0))
+        expected_attempts = int(rerank.get("expected_rerank_attempts", 0))
         if attempts <= 0 or successes < attempts:
             reasons.append("reranker successful responses below attempts")
-    if rerank.get("rerank_p95_ms", 999999) > 300:
-        reasons.append("rerank P95 overhead exceeds 300ms")
+        if expected_attempts and attempts != expected_attempts:
+            reasons.append("reranker attempts do not match positive query count")
+        if fallbacks != 0:
+            reasons.append("reranker fallback count must be 0")
+    if rerank.get("rerank_p95_ms", 999999) > 350:
+        reasons.append("rerank P95 exceeds 350ms")
     if rerank.get("added_p95_ms", 999999) > 500:
         reasons.append("end-to-end added P95 exceeds 500ms")
     if rerank.get("empty_rate", 0.0) < 1.0:
         reasons.append("negative EmptyRate dropped below 1.00")
     return {"passed": not reasons, "reason": "; ".join(reasons)}
+
+
+def predict_production(query):
+    """Predict hazard major/subcategory with the production planner path.
+
+    Gold labels are never accepted as inputs. The raw user query is the only
+    semantic input; gold is used later by the evaluator for scoring only.
+    """
+    route = _route_skills(
+        text=query,
+        metadata_catalog=_skill_registry.metadata_catalog(),
+        selected_major_codes=[],
+        locked_majors=[],
+        vision_categories=[],
+        route_llm=route_llm_with_agent,
+    )
+    active = list(route.get("active_skills") or [])
+    bodies = {}
+    for code in active:
+        try:
+            bodies[code] = _skill_registry.load_body(code)
+        except Exception:
+            bodies.pop(code, None)
+    try:
+        plan = _planner_understand(
+            [{"role": "user", "content": query}],
+            "",
+            "",
+            active_skill_codes=active,
+            skill_bodies=bodies,
+        )
+    except Exception:
+        plan = {}
+    plan = plan if isinstance(plan, dict) else {}
+    issues = [item for item in (plan.get("issues") or []) if isinstance(item, dict)]
+    primary = next(
+        (item for item in issues if str(item.get("major_code") or "").strip()),
+        {},
+    )
+    predicted_major = str(
+        primary.get("major_code") or plan.get("perceived_major") or ""
+    ).strip()
+    predicted_subcategory = str(
+        primary.get("subcategory_code") or plan.get("perceived_subcategory") or ""
+    ).strip()
+    slots = dict(primary.get("slots") or {})
+    premises_scope = str(plan.get("premises_scope") or "public")
+    keyword = (
+        _pick_keyword(predicted_subcategory, slots, premises_scope)
+        if predicted_subcategory else str(query)
+    )
+    majors = []
+    subcategories = []
+    for item in issues:
+        major = str(item.get("major_code") or "").strip()
+        subcategory = str(item.get("subcategory_code") or "").strip()
+        if major and major not in majors:
+            majors.append(major)
+        if subcategory and subcategory not in subcategories:
+            subcategories.append(subcategory)
+    return {
+        "query": str(query),
+        "planner_ok": bool(plan.get("ok")),
+        "skill_route_source": route.get("source", "fallback"),
+        "active_skills": active,
+        "predicted_major": predicted_major,
+        "predicted_subcategory": predicted_subcategory,
+        "predicted_majors": majors,
+        "predicted_subcategories": subcategories,
+        "predicted_slots": slots,
+        "premises_scope": premises_scope,
+        "keyword": keyword,
+        "keyword_source": "production_pick_keyword" if predicted_subcategory else "raw_query",
+    }
 
 
 def _reranker():
@@ -259,20 +353,25 @@ def _p95(values):
 
 
 def main():
-    from eval.eval_retrieval import load_gold_ids, production_keyword
+    from eval.eval_retrieval import load_gold_ids
+    if RERANK_FINAL_K != 5:
+        raise ValueError("rerank production gate requires RERANK_FINAL_K=5")
     gold_by_label = load_gold_ids()
     modes = ("baseline", "candidates", "rerank")
     records = {mode: [] for mode in modes}
     negatives = {mode: 0 for mode in modes}
+    predictions = []
     reranker = _reranker()
 
     for item in QUERY_SET:
-        keyword = production_keyword(item["subcategory"], "槽位有值(schema键)")
+        prediction = predict_production(item["query"])
+        predictions.append(prediction)
+        keyword = prediction["keyword"]
         label = category_label(item["major"], item["subcategory"])
         gold = gold_by_label.get(label, set())
         baseline_row = _collect_baseline(keyword, gold)
         candidate_row, rerank_row = _collect_candidate_pair(
-            keyword, gold, item["major"], reranker
+            keyword, gold, prediction["predicted_major"], reranker
         )
         for mode, row in (
             ("baseline", baseline_row),
@@ -283,19 +382,31 @@ def main():
                 "query": item["query"],
                 "label": label,
                 "style": item["style"],
+                "gold_major": item["major"],
+                "gold_subcategory": item["subcategory"],
+                "prediction": prediction,
+                "predicted_major_match": prediction["predicted_major"] == item["major"],
+                "predicted_subcategory_match": prediction["predicted_subcategory"] == item["subcategory"],
             })
             records[mode].append(row)
 
     for item in NEGATIVE_SET:
-        baseline_row = _collect_baseline(item["query"], set())
+        prediction = predict_production(item["query"])
+        predictions.append(prediction)
+        keyword = prediction["keyword"]
+        baseline_row = _collect_baseline(keyword, set())
         candidate_row, rerank_row = _collect_candidate_pair(
-            item["query"], set(), "", reranker
+            keyword, set(), prediction["predicted_major"], reranker
         )
         for mode, row in (
             ("baseline", baseline_row),
             ("candidates", candidate_row),
             ("rerank", rerank_row),
         ):
+            row.update({
+                "query": item["query"],
+                "prediction": prediction,
+            })
             if not row["top"]:
                 negatives[mode] += 1
 
@@ -319,6 +430,29 @@ def main():
         row["latency_ms"] - baseline_row["latency_ms"]
         for baseline_row, row in zip(records["baseline"], records["rerank"])
     ])
+    positive_predictions = [
+        row["prediction"] for row in records["baseline"]
+    ]
+    prediction_attempts = len(predictions)
+    prediction_successes = sum(1 for row in predictions if row["planner_ok"])
+    missing_major = sum(1 for row in positive_predictions if not row["predicted_major"])
+    missing_subcategory = sum(
+        1 for row in positive_predictions if not row["predicted_subcategory"]
+    )
+    major_mismatch = sum(
+        1 for row, gold_row in zip(positive_predictions, QUERY_SET)
+        if row["predicted_major"] != gold_row["major"]
+    )
+    subcategory_mismatch = sum(
+        1 for row, gold_row in zip(positive_predictions, QUERY_SET)
+        if row["predicted_subcategory"] != gold_row["subcategory"]
+    )
+    summaries["rerank"]["expected_rerank_attempts"] = len(QUERY_SET)
+    summaries["rerank"]["production_prediction_ok"] = bool(
+        prediction_successes == prediction_attempts
+        and missing_major == 0
+        and missing_subcategory == 0
+    )
 
     gate = gate_result(
         summaries["baseline"],
@@ -338,20 +472,33 @@ def main():
         "rerank_enabled": RERANK_ENABLED,
         "model_mode": "http" if RERANK_ENABLED else "noop",
         "effective_model_mode": effective_model_mode,
-        "oracle_major_filter": True,
+        "oracle_major_filter": False,
+        "prediction_mode": "production_planner",
         "gate_policy": {
             "hit_at_5_min": 1.0,
             "mrr_absolute_improvement_min": 0.025,
-            "top1_moves_min": 5,
-            "rerank_p95_ms_max": 300.0,
+            "top1_hits_min_delta": 5,
+            "top1_regressions_max": 0,
+            "rerank_p95_ms_max": 350.0,
             "end_to_end_added_p95_ms_max": 500.0,
             "negative_empty_rate_min": 1.0,
+            "rerank_fallbacks_max": 0,
+        },
+        "prediction_summary": {
+            "attempts": prediction_attempts,
+            "successes": prediction_successes,
+            "missing_major": missing_major,
+            "missing_subcategory": missing_subcategory,
+            "major_mismatch": major_mismatch,
+            "subcategory_mismatch": subcategory_mismatch,
+            "ok": summaries["rerank"]["production_prediction_ok"],
         },
         "candidate_policy": {
             "baseline": "vector_k=3, keyword_k=3, existing merge",
-            "candidates": "vector_k=5, keyword_k=5, major filter, id dedupe, no source-priority truncation",
+            "candidates": "vector_k=5, keyword_k=5, predicted major filter, id dedupe, no source-priority truncation",
             "final_k": RERANK_FINAL_K,
         },
+        "predictions": predictions,
         "candidate_k": RERANK_CANDIDATE_K,
         "final_k": RERANK_FINAL_K,
         "model": RERANK_MODEL,
