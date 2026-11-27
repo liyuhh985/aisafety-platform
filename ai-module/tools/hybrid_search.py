@@ -600,6 +600,36 @@ class HybridSearcher:
 
     # ====== 混合检索 ======
 
+    def retrieve_candidates(self, query: str, table: str = "tb_hazard_case",
+                            vector_k: int = 3, keyword_k: int = 3,
+                            cancellation: CancellationToken | None = None,
+                            timeout_seconds: float = RETRIEVAL_TIMEOUT_SECONDS) -> list[dict]:
+        """Return merged structured candidates for evaluation or reranking."""
+        if table not in TABLE_TO_COLLECTION:
+            raise ValueError(f"Unsupported retrieval table: {table}")
+
+        deadline = time.monotonic() + max(0.001, float(timeout_seconds))
+        _check_cancelled(cancellation)
+        vector_results = _call_with_optional_kwargs(
+            self.vector_search,
+            query,
+            table,
+            top_k=vector_k,
+            cancellation=cancellation,
+            deadline=deadline,
+        )
+        _check_cancelled(cancellation)
+        keyword_results = _call_with_optional_kwargs(
+            self.keyword_search,
+            query,
+            table,
+            limit=keyword_k,
+            cancellation=cancellation,
+            timeout_seconds=_remaining(deadline),
+        )
+        _check_cancelled(cancellation)
+        return self._merge_results(keyword_results, vector_results, vector_k, keyword_k)
+
     def hybrid_search(self, query: str, table: str = "tb_hazard_case",
                       vector_k: int = 3, keyword_k: int = 3,
                       cancellation: CancellationToken | None = None,
@@ -607,21 +637,15 @@ class HybridSearcher:
         """
         混合检索入口：向量 + 关键词 → 合并去重 → 格式化输出。
         """
-        if table not in TABLE_TO_COLLECTION:
-            raise ValueError(f"Unsupported retrieval table: {table}")
-
-        deadline = time.monotonic() + max(0.001, float(timeout_seconds))
-        _check_cancelled(cancellation)
         try:
-            vector_results = _call_with_optional_kwargs(
-                self.vector_search,
+            merged = self.retrieve_candidates(
                 query,
                 table,
-                top_k=vector_k,
+                vector_k=vector_k,
+                keyword_k=keyword_k,
                 cancellation=cancellation,
-                deadline=deadline,
+                timeout_seconds=timeout_seconds,
             )
-            _check_cancelled(cancellation)
         except StreamCancelled:
             raise
         except RetrievalTimeout:
@@ -630,23 +654,6 @@ class HybridSearcher:
         except MilvusRetrievalError as exc:
             _check_cancelled(cancellation)
             return f"Milvus 向量检索不可用：{exc}。请暂时使用 MySQL 检索或稍后重试。"
-        try:
-            keyword_results = _call_with_optional_kwargs(
-                self.keyword_search,
-                query,
-                table,
-                limit=keyword_k,
-                cancellation=cancellation,
-                timeout_seconds=_remaining(deadline),
-            )
-            _check_cancelled(cancellation)
-        except StreamCancelled:
-            raise
-        except RetrievalTimeout:
-            _check_cancelled(cancellation)
-            return self._degraded_result(query, table)
-
-        merged = self._merge_results(keyword_results, vector_results, vector_k, keyword_k)
 
         # 格式化输出
         if not merged:
