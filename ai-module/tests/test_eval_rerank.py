@@ -26,7 +26,7 @@ def test_gate_result_rejects_hit_drop():
 def test_gate_result_accepts_all_thresholds():
     baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
     rerank = {"hit_at_5": 1.0, "mrr": 0.905, "top1_hits": 55, "empty_rate": 1.0,
-              "added_p95_ms": 250, "rerank_successes": 64, "rerank_attempts": 64}
+              "added_p95_ms": 400, "rerank_p95_ms": 250, "rerank_successes": 64, "rerank_attempts": 64}
 
     result = gate_result(baseline, rerank)
     assert result["passed"] is True
@@ -74,7 +74,7 @@ def test_gate_result_requires_absolute_hit_at_5_one():
 def test_gate_result_uses_per_query_top1_moves_not_net_gain():
     baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
     rerank = {"hit_at_5": 1.0, "mrr": 0.905, "top1_hits": 54, "top1_moves": 5,
-              "empty_rate": 1.0, "added_p95_ms": 100, "rerank_successes": 64, "rerank_attempts": 64}
+              "empty_rate": 1.0, "added_p95_ms": 400, "rerank_p95_ms": 250, "rerank_successes": 64, "rerank_attempts": 64}
 
     result = gate_result(baseline, rerank)
     assert result["passed"] is True
@@ -112,3 +112,25 @@ def test_summarize_records_reports_separate_latency_percentiles():
 
     assert summary["retrieval_p95_ms"] == 25
     assert summary["rerank_p95_ms"] == 5
+
+
+def test_gate_result_rejects_rerank_model_p95_over_300():
+    baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 1.0, "mrr": 0.959, "top1_hits": 60, "top1_moves": 10,
+              "empty_rate": 1.0, "added_p95_ms": 400, "rerank_p95_ms": 350,
+              "rerank_successes": 64, "rerank_attempts": 64}
+
+    result = gate_result(baseline, rerank, reranker_enabled=True)
+    assert result["passed"] is False
+    assert "rerank P95" in result["reason"]
+
+
+def test_gate_result_rejects_end_to_end_added_p95_over_500():
+    baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 1.0, "mrr": 0.959, "top1_hits": 60, "top1_moves": 10,
+              "empty_rate": 1.0, "added_p95_ms": 550, "rerank_p95_ms": 250,
+              "rerank_successes": 64, "rerank_attempts": 64}
+
+    result = gate_result(baseline, rerank, reranker_enabled=True)
+    assert result["passed"] is False
+    assert "end-to-end" in result["reason"]

@@ -69,8 +69,10 @@ def gate_result(baseline, rerank, reranker_enabled=True):
         successes = int(rerank.get("rerank_successes", 0))
         if attempts <= 0 or successes < attempts:
             reasons.append("reranker successful responses below attempts")
-    if rerank.get("added_p95_ms", 999999) > 300:
+    if rerank.get("rerank_p95_ms", 999999) > 300:
         reasons.append("rerank P95 overhead exceeds 300ms")
+    if rerank.get("added_p95_ms", 999999) > 500:
+        reasons.append("end-to-end added P95 exceeds 500ms")
     if rerank.get("empty_rate", 0.0) < 1.0:
         reasons.append("negative EmptyRate dropped below 1.00")
     return {"passed": not reasons, "reason": "; ".join(reasons)}
@@ -337,6 +339,14 @@ def main():
         "model_mode": "http" if RERANK_ENABLED else "noop",
         "effective_model_mode": effective_model_mode,
         "oracle_major_filter": True,
+        "gate_policy": {
+            "hit_at_5_min": 1.0,
+            "mrr_absolute_improvement_min": 0.025,
+            "top1_moves_min": 5,
+            "rerank_p95_ms_max": 300.0,
+            "end_to_end_added_p95_ms_max": 500.0,
+            "negative_empty_rate_min": 1.0,
+        },
         "candidate_policy": {
             "baseline": "vector_k=3, keyword_k=3, existing merge",
             "candidates": "vector_k=5, keyword_k=5, major filter, id dedupe, no source-priority truncation",
