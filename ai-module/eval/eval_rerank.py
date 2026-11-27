@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Read-only comparison of baseline, expanded candidates, and reranking."""
+"""Read-only comparison of baseline, filtered candidates, and reranking."""
 
 import json
 import os
@@ -90,37 +90,20 @@ def _ids(items):
     return [int(item["id"]) for item in items if item.get("id") is not None]
 
 
-def _collect(mode, keyword, gold):
-    retrieval_started = time.perf_counter()
-    if mode == "baseline":
-        items = searcher.retrieve_candidates(keyword, "tb_hazard_case", vector_k=3, keyword_k=3)
-    elif mode in {"expanded", "rerank"}:
-        items = searcher.retrieve_candidates(
-            keyword, "tb_hazard_case",
-            vector_k=RERANK_CANDIDATE_K, keyword_k=RERANK_CANDIDATE_K,
-        )
-    else:
-        raise ValueError(f"unknown mode: {mode}")
-    retrieval_ms = (time.perf_counter() - retrieval_started) * 1000.0
-
-    rerank_ms = 0.0
-    rerank_outcome = None
-    if mode == "rerank":
-        rerank_started = time.perf_counter()
-        rerank_outcome = safe_rerank_outcome(
-            _reranker(), keyword, items, RERANK_FINAL_K,
-            timeout_seconds=RERANK_TIMEOUT_SECONDS,
-            require_score=RERANK_ENABLED,
-        )
-        items = rerank_outcome["items"]
-        rerank_ms = (time.perf_counter() - rerank_started) * 1000.0
-
+def _record(items, gold, retrieval_ms, rerank_ms=0.0,
+            rerank_outcome=None, candidate_count=None, gold_in_candidates=None):
     metrics = evaluate_ranked(_ids(items), gold, RERANK_FINAL_K)
+    if gold_in_candidates is None:
+        gold_in_candidates = bool(set(_ids(items)) & set(gold))
     metrics.update({
         "latency_ms": retrieval_ms + rerank_ms,
         "retrieval_latency_ms": retrieval_ms,
         "rerank_latency_ms": rerank_ms,
-        "rerank_attempted": mode == "rerank",
+        "candidate_count": (
+            int(candidate_count) if candidate_count is not None else len(items)
+        ),
+        "gold_in_candidates": bool(gold_in_candidates),
+        "rerank_attempted": rerank_outcome is not None,
         "rerank_success": bool(rerank_outcome and rerank_outcome["used_reranker"]),
         "rerank_fallback_reason": (
             rerank_outcome["fallback_reason"] if rerank_outcome else None
@@ -135,6 +118,52 @@ def _collect(mode, keyword, gold):
     return metrics
 
 
+def _collect_baseline(keyword, gold):
+    retrieval_started = time.perf_counter()
+    items = searcher.retrieve_candidates(
+        keyword, "tb_hazard_case", vector_k=3, keyword_k=3
+    )
+    retrieval_ms = (time.perf_counter() - retrieval_started) * 1000.0
+    return _record(items, gold, retrieval_ms)
+
+
+def _collect_candidate_pair(keyword, gold, major_code, reranker):
+    retrieval_started = time.perf_counter()
+    if major_code:
+        items = searcher.retrieve_rerank_candidates(
+            keyword, "tb_hazard_case",
+            major_code=major_code,
+            vector_k=RERANK_CANDIDATE_K,
+            keyword_k=RERANK_CANDIDATE_K,
+        )
+    else:
+        # Negative queries have no hazard major; upstream scope guard blocks them.
+        items = searcher.retrieve_candidates(
+            keyword, "tb_hazard_case", vector_k=3, keyword_k=3
+        )
+    retrieval_ms = (time.perf_counter() - retrieval_started) * 1000.0
+    candidate_count = len(items)
+    gold_in_candidates = bool(set(_ids(items)) & set(gold))
+    candidate_record = _record(
+        items, gold, retrieval_ms, candidate_count=candidate_count,
+        gold_in_candidates=gold_in_candidates,
+    )
+
+    rerank_started = time.perf_counter()
+    rerank_outcome = safe_rerank_outcome(
+        reranker, keyword, items, RERANK_FINAL_K,
+        timeout_seconds=RERANK_TIMEOUT_SECONDS,
+        require_score=RERANK_ENABLED,
+    )
+    rerank_ms = (time.perf_counter() - rerank_started) * 1000.0
+    rerank_record = _record(
+        rerank_outcome["items"], gold, retrieval_ms, rerank_ms,
+        rerank_outcome=rerank_outcome, candidate_count=candidate_count,
+        gold_in_candidates=gold_in_candidates,
+    )
+    return candidate_record, rerank_record
+
+
 def summarize_records(rows, negative_empty=0, negative_total=0):
     if not rows:
         return {
@@ -144,6 +173,8 @@ def summarize_records(rows, negative_empty=0, negative_total=0):
             "p_at_5": 0.0,
             "recall_at_5": 0.0,
             "empty_rate": negative_empty / max(1, negative_total),
+            "avg_candidate_count": 0.0,
+            "gold_in_candidates_rate": 0.0,
             "p50_ms": 0.0,
             "p95_ms": 0.0,
             "retrieval_p50_ms": 0.0,
@@ -174,6 +205,8 @@ def summarize_records(rows, negative_empty=0, negative_total=0):
         "p_at_5": sum(row["p_at_5"] for row in rows) / count,
         "recall_at_5": sum(row["recall_at_5"] for row in rows) / count,
         "empty_rate": negative_empty / max(1, negative_total),
+        "avg_candidate_count": sum(row.get("candidate_count", 0) for row in rows) / count,
+        "gold_in_candidates_rate": sum(1 for row in rows if row.get("gold_in_candidates")) / count,
         "p50_ms": _p50(latencies),
         "p95_ms": _p95(latencies),
         "retrieval_p50_ms": _p50(retrieval_latencies),
@@ -198,6 +231,8 @@ def _failure_samples(rows):
             "style": row["style"],
             "first_rank": row["first_rank"],
             "hit": row["hit"],
+            "candidate_count": row.get("candidate_count", 0),
+            "gold_in_candidates": row.get("gold_in_candidates", False),
             "top": row["top"],
             "rerank_fallback_reason": row.get("rerank_fallback_reason"),
         }
@@ -224,16 +259,24 @@ def _p95(values):
 def main():
     from eval.eval_retrieval import load_gold_ids, production_keyword
     gold_by_label = load_gold_ids()
-    modes = ("baseline", "expanded", "rerank")
+    modes = ("baseline", "candidates", "rerank")
     records = {mode: [] for mode in modes}
     negatives = {mode: 0 for mode in modes}
+    reranker = _reranker()
 
     for item in QUERY_SET:
         keyword = production_keyword(item["subcategory"], "槽位有值(schema键)")
         label = category_label(item["major"], item["subcategory"])
         gold = gold_by_label.get(label, set())
-        for mode in modes:
-            row = _collect(mode, keyword, gold)
+        baseline_row = _collect_baseline(keyword, gold)
+        candidate_row, rerank_row = _collect_candidate_pair(
+            keyword, gold, item["major"], reranker
+        )
+        for mode, row in (
+            ("baseline", baseline_row),
+            ("candidates", candidate_row),
+            ("rerank", rerank_row),
+        ):
             row.update({
                 "query": item["query"],
                 "label": label,
@@ -242,9 +285,16 @@ def main():
             records[mode].append(row)
 
     for item in NEGATIVE_SET:
-        for mode in modes:
-            metrics = _collect(mode, item["query"], set())
-            if not metrics["top"]:
+        baseline_row = _collect_baseline(item["query"], set())
+        candidate_row, rerank_row = _collect_candidate_pair(
+            item["query"], set(), "", reranker
+        )
+        for mode, row in (
+            ("baseline", baseline_row),
+            ("candidates", candidate_row),
+            ("rerank", rerank_row),
+        ):
+            if not row["top"]:
                 negatives[mode] += 1
 
     summaries = {
@@ -259,9 +309,9 @@ def main():
         1 for baseline_row, rerank_row in zip(records["baseline"], records["rerank"])
         if baseline_row["top1"] and not rerank_row["top1"]
     )
-    summaries["expanded"]["added_p95_ms"] = _p95([
+    summaries["candidates"]["added_p95_ms"] = _p95([
         row["latency_ms"] - baseline_row["latency_ms"]
-        for baseline_row, row in zip(records["baseline"], records["expanded"])
+        for baseline_row, row in zip(records["baseline"], records["candidates"])
     ])
     summaries["rerank"]["added_p95_ms"] = _p95([
         row["latency_ms"] - baseline_row["latency_ms"]
@@ -286,6 +336,12 @@ def main():
         "rerank_enabled": RERANK_ENABLED,
         "model_mode": "http" if RERANK_ENABLED else "noop",
         "effective_model_mode": effective_model_mode,
+        "oracle_major_filter": True,
+        "candidate_policy": {
+            "baseline": "vector_k=3, keyword_k=3, existing merge",
+            "candidates": "vector_k=5, keyword_k=5, major filter, id dedupe, no source-priority truncation",
+            "final_k": RERANK_FINAL_K,
+        },
         "candidate_k": RERANK_CANDIDATE_K,
         "final_k": RERANK_FINAL_K,
         "model": RERANK_MODEL,

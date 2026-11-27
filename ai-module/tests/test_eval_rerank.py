@@ -33,9 +33,9 @@ def test_gate_result_accepts_all_thresholds():
 
 def test_summarize_records_includes_precision_recall_and_p95():
     row1 = evaluate_ranked([1, 9], {1, 2}, k=5)
-    row1["latency_ms"] = 10
+    row1.update({"latency_ms": 10, "candidate_count": 5})
     row2 = evaluate_ranked([9, 2], {1, 2}, k=5)
-    row2["latency_ms"] = 20
+    row2.update({"latency_ms": 20, "candidate_count": 7})
 
     summary = summarize_records([row1, row2], negative_empty=2, negative_total=2)
 
@@ -44,6 +44,7 @@ def test_summarize_records_includes_precision_recall_and_p95():
     assert summary["top1_hits"] == 1
     assert summary["empty_rate"] == 1.0
     assert summary["p95_ms"] == 20
+    assert summary["avg_candidate_count"] == 6
 
 
 def test_gate_result_rejects_noop_mode():

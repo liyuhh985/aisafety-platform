@@ -31,6 +31,7 @@ from config import (
     VECTOR_BACKEND,
 )
 from core.cancellation import CancellationToken, StreamCancelled
+from core.hazard_taxonomy import MAJOR_LABELS, major_code_for_category
 from db_config import DB_CONFIG
 from tools import db_pool
 
@@ -629,6 +630,63 @@ class HybridSearcher:
         )
         _check_cancelled(cancellation)
         return self._merge_results(keyword_results, vector_results, vector_k, keyword_k)
+
+    def retrieve_rerank_candidates(self, query: str, table: str = "tb_hazard_case", *,
+                                   major_code: str,
+                                   vector_k: int = 5, keyword_k: int = 5,
+                                   cancellation: CancellationToken | None = None,
+                                   timeout_seconds: float = RETRIEVAL_TIMEOUT_SECONDS) -> list[dict]:
+        """Collect all major-filtered, id-deduplicated candidates for reranking."""
+        if table not in TABLE_TO_COLLECTION:
+            raise ValueError(f"Unsupported retrieval table: {table}")
+        if major_code not in MAJOR_LABELS:
+            raise ValueError(f"Unsupported major code: {major_code}")
+
+        deadline = time.monotonic() + max(0.001, float(timeout_seconds))
+        _check_cancelled(cancellation)
+        vector_results = _call_with_optional_kwargs(
+            self.vector_search,
+            query,
+            table,
+            top_k=vector_k,
+            cancellation=cancellation,
+            deadline=deadline,
+        )
+        _check_cancelled(cancellation)
+        keyword_results = _call_with_optional_kwargs(
+            self.keyword_search,
+            query,
+            table,
+            limit=keyword_k,
+            cancellation=cancellation,
+            timeout_seconds=_remaining(deadline),
+        )
+        _check_cancelled(cancellation)
+
+        merged = []
+        seen = set()
+        max_length = max(len(vector_results), len(keyword_results))
+        for index in range(max_length):
+            for source, results in (("语义", vector_results), ("关键词", keyword_results)):
+                if index >= len(results):
+                    continue
+                item = results[index]
+                if not isinstance(item, dict):
+                    continue
+                if major_code_for_category(item.get("category")) != major_code:
+                    continue
+                try:
+                    item_id = int(item.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(item.get("id"), bool) or item_id <= 0 or item_id in seen:
+                    continue
+                candidate = dict(item)
+                candidate["id"] = item_id
+                candidate["match_type"] = candidate.get("match_type") or source
+                merged.append(candidate)
+                seen.add(item_id)
+        return merged
 
     def hybrid_search(self, query: str, table: str = "tb_hazard_case",
                       vector_k: int = 3, keyword_k: int = 3,
