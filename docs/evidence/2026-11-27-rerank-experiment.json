@@ -1,14 +1,17 @@
 {
-  "schema_version": "rerank-experiment-evidence/v2",
+  "schema_version": "rerank-experiment-evidence/v3",
   "date": "2026-11-27",
   "status": "completed",
   "not_production_validation": true,
-  "supersedes_confounded_10x10_vector_first_run": true,
+  "supersedes": [
+    "confounded_10x10_vector_first_run",
+    "clean_5x5_run_before_gate_policy"
+  ],
   "experiment": {
     "branch": "codex/rag-rerank-experiment",
-    "code_commit": "8ddd5f5",
+    "code_commit": "f6da986",
     "cloud_host": "ubuntu@106.53.219.214",
-    "isolated_remote_directory": "/home/ubuntu/rag-rerank-eval-20261127-v2",
+    "isolated_remote_directory": "/home/ubuntu/rag-rerank-eval-20261127-v3",
     "production_source_modified": false,
     "venv": "/home/ubuntu/ai-module/venv",
     "pymilvus_version": "2.6.10",
@@ -24,15 +27,23 @@
     "candidate_retrieval": "major filter + canonical id dedupe + no source-priority truncation",
     "candidates_and_rerank_share_pool": true
   },
+  "gate_policy": {
+    "hit_at_5_min": 1.0,
+    "mrr_absolute_improvement_min": 0.025,
+    "top1_moves_min": 5,
+    "rerank_p95_ms_max": 300.0,
+    "end_to_end_added_p95_ms_max": 500.0,
+    "negative_empty_rate_min": 1.0
+  },
   "code_hashes": {
     "core/reranker.py": "cf066c1e09fcdc18363a9cb84b6d789dd1e2031523412c911f9ca11c62b5652a",
     "core/reranker_http.py": "d93418d3b506b2a7824bdd17f204dc652381bd885b7daa9b68f2d15954e2913f",
     "tools/hybrid_search.py": "1cdaa824a634d32049aa416577206b2af6f4a11a33f90fc3fe03b11757099a4a",
-    "eval/eval_rerank.py": "9daa792ad0220edddc3a128113651d69a6274d6443e624d6f9aea75cbd8e0220"
+    "eval/eval_rerank.py": "1f33e7c036bbc2685551996453b4e4f12e7c15c27d83f1ab1c76405be42d7888"
   },
   "output": {
     "path": "ai-module/db/eval_rerank_output.json",
-    "sha256": "51c461ef086ac10e4602c740c24ac1230cb6bf7b32192354475a576c0e686036"
+    "sha256": "14927e4170d78c29d28412658b64613fcd810d0a2fbc9f540df4263ee4f46a5f"
   },
   "counts": {
     "case_count": 231,
@@ -51,10 +62,10 @@
       "empty_rate": 1.0,
       "avg_candidate_count": 4.4375,
       "gold_in_candidates_rate": 1.0,
-      "p50_ms": 279.8827178776264,
-      "p95_ms": 409.333772957325,
-      "retrieval_p50_ms": 279.8827178776264,
-      "retrieval_p95_ms": 409.333772957325,
+      "p50_ms": 263.45738396048546,
+      "p95_ms": 411.0703505575657,
+      "retrieval_p50_ms": 263.45738396048546,
+      "retrieval_p95_ms": 411.0703505575657,
       "rerank_p50_ms": 0.0,
       "rerank_p95_ms": 0.0,
       "rerank_attempts": 0,
@@ -69,19 +80,19 @@
       "p_at_5": 0.83125,
       "recall_at_5": 0.6176356195887446,
       "empty_rate": 1.0,
-      "avg_candidate_count": 6.078125,
+      "avg_candidate_count": 6.09375,
       "gold_in_candidates_rate": 1.0,
-      "p50_ms": 296.6400571167469,
-      "p95_ms": 416.8958142399788,
-      "retrieval_p50_ms": 296.6400571167469,
-      "retrieval_p95_ms": 416.8958142399788,
+      "p50_ms": 264.6867036819458,
+      "p95_ms": 439.9503655731678,
+      "retrieval_p50_ms": 264.6867036819458,
+      "retrieval_p95_ms": 439.9503655731678,
       "rerank_p50_ms": 0.0,
       "rerank_p95_ms": 0.0,
       "rerank_attempts": 0,
       "rerank_successes": 0,
       "rerank_fallbacks": 0,
       "rerank_fallback_reasons": {},
-      "added_p95_ms": 116.26939103007317
+      "added_p95_ms": 176.49298161268234
     },
     "rerank": {
       "hit_at_5": 1.0,
@@ -90,34 +101,38 @@
       "p_at_5": 0.8,
       "recall_at_5": 0.5930820481601732,
       "empty_rate": 1.0,
-      "avg_candidate_count": 6.078125,
+      "avg_candidate_count": 6.09375,
       "gold_in_candidates_rate": 1.0,
-      "p50_ms": 544.4251708686352,
-      "p95_ms": 687.7931244671345,
-      "retrieval_p50_ms": 296.6400571167469,
-      "retrieval_p95_ms": 416.8958142399788,
-      "rerank_p50_ms": 244.86171826720238,
-      "rerank_p95_ms": 291.4421893656254,
+      "p50_ms": 520.0314298272133,
+      "p95_ms": 732.7815964818001,
+      "retrieval_p50_ms": 264.6867036819458,
+      "retrieval_p95_ms": 439.9503655731678,
+      "rerank_p50_ms": 253.18869203329086,
+      "rerank_p95_ms": 313.2493793964386,
       "rerank_attempts": 64,
       "rerank_successes": 64,
       "rerank_fallbacks": 0,
       "rerank_fallback_reasons": {},
       "top1_moves": 10,
       "top1_regressions": 0,
-      "added_p95_ms": 385.48242673277855
+      "added_p95_ms": 459.6167951822281
     }
   },
   "gate": {
     "passed": false,
     "reason": "rerank P95 overhead exceeds 300ms"
   },
-  "gate_interpretation": {
-    "current_pre_registered_gate_passed": false,
-    "current_gate_latency_metric": "added_p95_ms (end-to-end path delta vs baseline)",
-    "current_gate_latency_value_ms": 385.48242673277855,
-    "rerank_model_only_p95_ms": 291.4421893656254,
-    "rerank_model_only_within_300ms": true,
-    "note": "Do not retroactively change the gate definition after observing results; model-only vs end-to-end latency is a new experiment decision."
+  "latency_runs": {
+    "v2": {
+      "rerank_only_p95_ms": 291.442189365625,
+      "path_added_p95_ms": 385.482426732779,
+      "result": "model-only pass; old path gate failed"
+    },
+    "v3": {
+      "rerank_only_p95_ms": 313.2493793964386,
+      "path_added_p95_ms": 459.6167951822281,
+      "result": "model-only failed by 13.25ms; path gate passed"
+    }
   },
   "failure_samples": {
     "baseline": [
@@ -149,7 +164,7 @@
         "top": [
           144,
           163,
-          165,
+          126,
           115,
           116
         ],
@@ -537,8 +552,8 @@
           64,
           89,
           214,
-          242,
-          147
+          147,
+          242
         ],
         "rerank_fallback_reason": null
       },
@@ -568,12 +583,12 @@
     "rerank_fallbacks": 0,
     "negative_empty_rate": 1.0,
     "gold_in_candidates_rate": 1.0,
-    "avg_candidate_count": 6.078125,
+    "avg_candidate_count": 6.09375,
     "milvus_fallback_observed": false,
     "noop_or_fallback_results_used": false,
     "exit_code": 1,
-    "exit_code_reason": "pre-registered gate failed on end-to-end added P95; not a runtime crash"
+    "exit_code_reason": "rerank model P95 exceeded 300ms; not a runtime crash"
   },
   "merge_eligible": false,
-  "decision": "Do not merge under the existing pre-registered gate. Preserve the branch as Rag Lab material. The clean candidate-pool experiment shows positive MRR/Top-1 lift; remaining blocker is end-to-end path latency."
+  "decision": "Do not merge. Ranking quality and end-to-end 500ms budget pass, but rerank-only P95 failed at 313.25ms in the formal rerun. Preserve branch as Rag Lab material and optimize latency before another formal gate run."
 }

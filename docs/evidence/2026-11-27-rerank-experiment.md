@@ -1,31 +1,32 @@
 # Rerank 实验云端只读评估（2026-11-27）
 
 > 状态：evidence
-> 结论：当前预注册门槛未通过，不合并；保留为 Rag Lab 实验分支
+> 结论：新验收口径下仍因 rerank 模型 P95 超过 300ms 未通过，不合并
 > 性质：真实模型、真实 MySQL/Milvus、oracle 大类过滤的只读实验，不是生产验证
 
-## 1. 实验身份
+## 1. 最终实验口径
 
 | 项目 | 内容 |
 |---|---|
 | 分支 | `codex/rag-rerank-experiment` |
-| 代码 commit | `8ddd5f5` |
-| 云端隔离目录 | `/home/ubuntu/rag-rerank-eval-20261127-v2` |
+| 代码 commit | `f6da986` |
+| 云端隔离目录 | `/home/ubuntu/rag-rerank-eval-20261127-v3` |
 | 生产源码目录 | 未修改，仍为 `/home/ubuntu/ai-module` |
 | Python 环境 | `/home/ubuntu/ai-module/venv` |
 | pymilvus | `2.6.10` |
 | 向量后端 | Milvus |
-| MySQL/Milvus fallback | 进程内强制 `MILVUS_FALLBACK_TO_MYSQL=false` |
+| MySQL/Milvus fallback | 强制 `MILVUS_FALLBACK_TO_MYSQL=false` |
 | rerank | `RERANK_ENABLED=true`，真实 HTTP 模型 |
 | 模型 | `BAAI/bge-reranker-v2-m3` |
 | 超时 | `RERANK_TIMEOUT_SECONDS=1.0` |
 
-本次口径已替换此前“10+10 候选 + 向量优先截断”的混淆实验：
+候选链路：
 
 - baseline：生产现状 `vector_k=3, keyword_k=3`
 - candidates：`vector_k=5, keyword_k=5`
-- 候选先按 oracle 大类过滤，再按 id 去重
-- 不执行“向量在前、关键词补尾”的 rerank 前截断
+- 过滤：按 oracle gold major 过滤
+- 去重：规范化 id 后去重
+- 排序：候选池不做“向量优先、关键词补尾”式截断
 - candidates 和 rerank 使用完全相同的候选池
 - rerank 最终输出 5 条
 
@@ -36,55 +37,50 @@ major filter 使用 QUERY_SET 中的 gold major，属于 oracle-major 实验。
 不能把本报告写成线上大类预测准确率或完整生产链路效果。
 ```
 
-云端执行命令：
+新验收口径（产品侧确认端到端增量预算 500ms）：
 
-```bash
-set -a
-. /home/ubuntu/ai-module/.env
-set +a
-cd /home/ubuntu/rag-rerank-eval-20261127-v2
-RERANK_ENABLED=true \
-RERANK_CANDIDATE_K=5 \
-MILVUS_FALLBACK_TO_MYSQL=false \
-RERANK_TIMEOUT_SECONDS=1.0 \
-/home/ubuntu/ai-module/venv/bin/python3 eval/eval_rerank.py
+```text
+Hit@5 = 1.000
+MRR >= baseline + 0.025
+至少 5 条非 Top-1 查询进入 Top-1
+rerank 模型自身 P95 <= 300ms
+端到端路径增量 P95 <= 500ms
+负样本 EmptyRate = 1.00
 ```
 
 输出：
 
 ```text
 ai-module/db/eval_rerank_output.json
-SHA256 51c461ef086ac10e4602c740c24ac1230cb6bf7b32192354475a576c0e686036
+SHA256 14927e4170d78c29d28412658b64613fcd810d0a2fbc9f540df4263ee4f46a5f
 ```
 
-代码哈希（云端隔离目录文件 SHA256）：
+代码哈希（云端隔离目录 SHA256）：
 
 | 文件 | SHA256 |
 |---|---|
 | `core/reranker.py` | `cf066c1e09fcdc18363a9cb84b6d789dd1e2031523412c911f9ca11c62b5652a` |
 | `core/reranker_http.py` | `d93418d3b506b2a7824bdd17f204dc652381bd885b7daa9b68f2d15954e2913f` |
 | `tools/hybrid_search.py` | `1cdaa824a634d32049aa416577206b2af6f4a11a33f90fc3fe03b11757099a4a` |
-| `eval/eval_rerank.py` | `9daa792ad0220edddc3a128113651d69a6274d6443e624d6f9aea75cbd8e0220` |
+| `eval/eval_rerank.py` | `1f33e7c036bbc2685551996453b4e4f12e7c15c27d83f1ab1c76405be42d7888` |
 
-## 2. 数据规模
+## 2. 数据规模与完整性
 
-| 项目 | 数量 |
+| 项目 | 数值 |
 |---|---:|
 | 案例 | 231 |
 | 正样本查询 | 64 |
 | 负样本查询 | 10 |
-| 小类覆盖 | 32/32 |
+| 平均过滤后候选数 | 6.08 |
+| gold 在过滤后候选池中 | 64/64 |
+| rerank 成功调用 | 64/64 |
+| rerank fallback | 0 |
+| model mode | `http` |
+| effective model mode | `http` |
 
-候选统计：
+无 Milvus fallback 日志、无 traceback、无检索异常。脚本退出码 `1` 是门槛失败，不是运行崩溃。
 
-- 平均过滤后候选数：`6.08`
-- gold 在候选池中的查询：`64/64`
-- rerank 正样本调用：`64/64` 成功
-- rerank fallback：`0`
-- `model_mode=http`
-- `effective_model_mode=http`
-
-## 3. 指标
+## 3. 效果指标
 
 | 模式 | Hit@5 | MRR | Top-1 | P@5 | Recall@5 | EmptyRate |
 |---|---:|---:|---:|---:|---:|---:|
@@ -100,7 +96,7 @@ SHA256 51c461ef086ac10e4602c740c24ac1230cb6bf7b32192354475a576c0e686036
 - rerank Top-1：`50 → 60`
 - rerank Top-1 改善：`10`
 - rerank Top-1 回归：`0`
-- rerank Hit@5、EmptyRate：保持通过
+- Hit@5 和 EmptyRate 保持通过
 
 rerank 相对同候选池 candidates：
 
@@ -109,101 +105,90 @@ rerank 相对同候选池 candidates：
 - P@5：`0.8313 → 0.8000`
 - Recall@5：`0.6176 → 0.5931`
 
-观测：rerank 进一步提升了 Top-1/MRR，但也让 Top-5 的集合精度和集合召回低于未 rerank 的候选池。
+观测：rerank 进一步改善 Top-1/MRR，但 Top-5 的集合精度与集合召回低于未 rerank 的候选池。
 
 ## 4. 延迟
 
-| 模式 | P50 | P95 | 检索 P95 | rerank-only P95 | 相对 baseline 路径增量 P95 |
-|---|---:|---:|---:|---:|---:|
-| baseline | 279.88ms | 409.33ms | 409.33ms | 0ms | 0ms |
-| candidates | 296.64ms | 416.90ms | 416.90ms | 0ms | 116.27ms |
-| rerank | 544.43ms | 687.79ms | 416.90ms | **291.44ms** | **385.48ms** |
+| 模式 | P50 | P95 | 检索 P95 | rerank-only P50 | rerank-only P95 | 路径增量 P95 |
+|---|---:|---:|---:|---:|---:|---:|
+| baseline | 263.46ms | 411.07ms | 411.07ms | 0ms | 0ms | 0ms |
+| candidates | 264.69ms | 439.95ms | 439.95ms | 0ms | 0ms | 176.49ms |
+| rerank | 520.03ms | 732.78ms | 439.95ms | 253.19ms | **313.25ms** | **459.62ms** |
 
-当前 `gate_result()` 使用“相对 baseline 的每查询路径增量 P95”，因此按现有预注册实现判定为：
+门槛判断：
+
+- rerank 模型自身 P95：`313.25ms`，超过 300ms，失败
+- 端到端路径增量 P95：`459.62ms`，低于 500ms，通过
+- 精确失败原因：`rerank P95 overhead exceeds 300ms`
+
+## 5. 延迟稳定性
+
+本次修正口径前后各跑了一次真实评测，排序指标完全一致：
+
+| 运行 | rerank-only P95 | 路径增量 P95 | 结果 |
+|---|---:|---:|---|
+| v2 | 291.44ms | 385.48ms | model-only 通过，旧 300ms 路径门槛失败 |
+| v3 | 313.25ms | 459.62ms | model-only 失败，新 500ms 路径门槛通过 |
+
+两次运行说明：
+
+- 外部 HTTP reranker P95 有约 20ms 以上波动
+- 路径增量 P95 有约 74ms 波动
+- 单次 P95 接近门槛时，不能把一次结果当作稳定 SLA
+- 当前质量提升稳定，延迟稳定性不足
+
+## 6. 门槛结果
+
+**未通过。**
 
 ```text
 rerank P95 overhead exceeds 300ms
 ```
 
-补充观测：
+通过项：
 
-- rerank 模型自身 P95 为 `291.44ms`，低于 300ms
-- 5+5 候选检索相对 baseline 的路径增量 P95 为 `116.27ms`
-- 端到端路径增量 P95 为 `385.48ms`
-- 不能事后把门槛改写成模型-only 来制造通过；是否调整门槛属于新的实验决策
+- Hit@5 `1.0000`
+- MRR `+0.0844`
+- Top-1 改善 `10`
+- 真实调用成功 `64/64`
+- EmptyRate `1.00`
+- 端到端路径增量 P95 `459.62ms <= 500ms`
 
-## 5. 门槛结果
+## 7. 失败样本
 
-**当前预注册实现：未通过。**
-
-精确失败原因：
-
-```text
-rerank P95 overhead exceeds 300ms
-```
-
-其他质量门槛均通过：
-
-| 门槛 | 结果 |
-|---|---|
-| Hit@5 = 1.000 | 通过，`1.0000` |
-| MRR 至少 +0.025 | 通过，`+0.0844` |
-| 至少 5 条非 Top-1 进入 Top-1 | 通过，`10` |
-| rerank 真实调用成功 | 通过，`64/64` |
-| 负样本 EmptyRate=1.00 | 通过 |
-| 路径增量 P95 ≤300ms | 未通过，`385.48ms` |
-
-## 6. 失败样本
-
-### baseline：14/64 非 Top-1
-
-- 交通设施损坏 rank=4
-- 消防设施故障 rank=2
-- 危房 rank=4
-- 裸露/老化电线 rank=2
-- 燃气泄漏 rank=2
-- 施工临时用电 rank=2
-- 其他 rank=2
-
-### candidates：8/64 非 Top-1
-
-- 消防设施故障 rank=2
-- 危房 rank=2
-- 燃气泄漏 rank=2
-- 施工临时用电 rank=2
-
-均在前 5 命中，gold 全部在过滤后的候选池中。
-
-### rerank：4/64 非 Top-1
+rerank 仅 4/64 非 Top-1：
 
 - 危房 explicit rank=5
 - 危房 colloquial rank=5
 - 施工临时用电 explicit rank=2
 - 施工临时用电 colloquial rank=2
 
-危房场景中 gold 在候选池内，但 reranker 仍把 `墙体开裂/倾斜` 案例排在前面。其余改善：
+两条危房查询的 gold 都在候选池内，reranker 仍把 `墙体开裂/倾斜` 案例排在前面。其余原异常类别均进入 Top-1：
 
-- `交通设施损坏`、`消防设施故障`、`裸露/老化电线`、`燃气泄漏`、`其他`均进入 Top-1
-
-## 7. 运行完整性
-
-- 真实 HTTP reranker 冒烟成功
-- 完整评测 64/64 正样本调用成功
-- `rerank_fallbacks=0`
-- 无 Milvus fallback 日志
-- 无 traceback、检索异常或超时替代
-- 脚本退出码 `1` 是预注册门槛失败，不是脚本崩溃
-- 单次运行，无重复采样方差数据
-- 本次为 oracle-major 过滤，不是线上大类预测闭环
+- 交通设施损坏
+- 消防设施故障
+- 裸露/老化电线
+- 燃气泄漏
+- 其他
 
 ## 8. 决策
 
 - **merge_eligible = false**
-- 按现有门槛不合并主项目
-- 保留 `codex/rag-rerank-experiment` 分支作为 Rag Lab 材料
-- 本次已证明：修正候选口径后，5+5 大类过滤与 id 去重本身带来明显 MRR/Top-1 提升，rerank 在同一候选池上继续提升 MRR/Top-1
-- 当前阻塞点已从“效果没有提升”变成“端到端路径延迟超门槛”
-- 后续若继续，应作为新实验单独决定：
-  - 延迟门槛到底衡量 model-only 还是完整部署路径
-  - 是否需要进一步降低 5+5 候选检索或 rerank 端到端延迟
-  - 预测大类过滤与 oracle-major 过滤的敏感性
+- 不合并主项目
+- 保留分支作为 Rag Lab 材料
+- 不应为了通过而再次事后修改门槛
+- 当前阻塞点明确为外部 reranker 的 P95 稳定性，不是排序质量
+- oracle-major 过滤仍属于实验条件，不是线上大类预测性能
+
+## 9. 后续延迟优化方向
+
+以下均为后续可验证方向，不是本次已实现结论：
+
+1. HTTP 连接复用：当前每次 `requests.post` 都可能重新建连，可改为持久 `Session`/连接池。
+2. 降低文档 token 数：对 title/description 设置更短的长度上限。
+3. 选择性 rerank：只对 Top-1 分数接近、候选边界模糊的查询调用模型，避免 64 条全部调用。
+4. 本地或同机部署 reranker，去掉公网 API 往返。
+5. 使用更小/更快的模型、量化模型或 ONNX Runtime。
+6. 并行化向量与关键词召回，复用 embedding/检索连接。
+7. 缓存重复 query+candidate-set 的 rerank 结果。
+8. 对多隐患请求按类别并行 rerank，并做限流与连接池压测。
