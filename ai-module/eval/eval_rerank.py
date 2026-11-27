@@ -22,7 +22,7 @@ from config import (
     RERANK_MODEL,
     RERANK_TIMEOUT_SECONDS,
 )
-from core.reranker import NoopReranker, safe_rerank
+from core.reranker import NoopReranker, safe_rerank_outcome
 from core.reranker_http import HTTPReranker
 from eval.eval_metrics import hit_at_k, mrr, precision_at_k, recall_at_k
 from eval.eval_queries import NEGATIVE_SET, QUERY_SET, category_label
@@ -55,12 +55,20 @@ def gate_result(baseline, rerank, reranker_enabled=True):
     reasons = []
     if not reranker_enabled:
         reasons.append("reranker is disabled; Noop mode is not model performance")
-    if rerank["hit_at_5"] < baseline["hit_at_5"]:
-        reasons.append("Hit@5 dropped")
+    if rerank["hit_at_5"] < 1.0:
+        reasons.append("Hit@5 fell below 1.000")
     if rerank["mrr"] < baseline["mrr"] + 0.025:
         reasons.append("MRR improvement below 0.025")
-    if rerank["top1_hits"] < baseline["top1_hits"] + 5:
+    top1_moves = rerank.get(
+        "top1_moves", rerank["top1_hits"] - baseline["top1_hits"]
+    )
+    if top1_moves < 5:
         reasons.append("fewer than 5 non-Top-1 queries moved to rank 1")
+    if reranker_enabled:
+        attempts = int(rerank.get("rerank_attempts", 0))
+        successes = int(rerank.get("rerank_successes", 0))
+        if attempts <= 0 or successes < attempts:
+            reasons.append("reranker successful responses below attempts")
     if rerank.get("added_p95_ms", 999999) > 300:
         reasons.append("rerank P95 overhead exceeds 300ms")
     if rerank.get("empty_rate", 0.0) < 1.0:
@@ -83,28 +91,47 @@ def _ids(items):
 
 
 def _collect(mode, keyword, gold):
-    started = time.perf_counter()
+    retrieval_started = time.perf_counter()
     if mode == "baseline":
         items = searcher.retrieve_candidates(keyword, "tb_hazard_case", vector_k=3, keyword_k=3)
-    elif mode == "expanded":
+    elif mode in {"expanded", "rerank"}:
         items = searcher.retrieve_candidates(
             keyword, "tb_hazard_case",
             vector_k=RERANK_CANDIDATE_K, keyword_k=RERANK_CANDIDATE_K,
-        )
-    elif mode == "rerank":
-        items = searcher.retrieve_candidates(
-            keyword, "tb_hazard_case",
-            vector_k=RERANK_CANDIDATE_K, keyword_k=RERANK_CANDIDATE_K,
-        )
-        items = safe_rerank(
-            _reranker(), keyword, items, RERANK_FINAL_K,
-            timeout_seconds=RERANK_TIMEOUT_SECONDS,
         )
     else:
         raise ValueError(f"unknown mode: {mode}")
-    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    retrieval_ms = (time.perf_counter() - retrieval_started) * 1000.0
+
+    rerank_ms = 0.0
+    rerank_outcome = None
+    if mode == "rerank":
+        rerank_started = time.perf_counter()
+        rerank_outcome = safe_rerank_outcome(
+            _reranker(), keyword, items, RERANK_FINAL_K,
+            timeout_seconds=RERANK_TIMEOUT_SECONDS,
+            require_score=RERANK_ENABLED,
+        )
+        items = rerank_outcome["items"]
+        rerank_ms = (time.perf_counter() - rerank_started) * 1000.0
+
     metrics = evaluate_ranked(_ids(items), gold, RERANK_FINAL_K)
-    metrics["latency_ms"] = elapsed_ms
+    metrics.update({
+        "latency_ms": retrieval_ms + rerank_ms,
+        "retrieval_latency_ms": retrieval_ms,
+        "rerank_latency_ms": rerank_ms,
+        "rerank_attempted": mode == "rerank",
+        "rerank_success": bool(rerank_outcome and rerank_outcome["used_reranker"]),
+        "rerank_fallback_reason": (
+            rerank_outcome["fallback_reason"] if rerank_outcome else None
+        ),
+        "rerank_reranked_count": (
+            rerank_outcome["reranked_count"] if rerank_outcome else 0
+        ),
+        "rerank_filled_from_original": (
+            rerank_outcome["filled_from_original"] if rerank_outcome else 0
+        ),
+    })
     return metrics
 
 
@@ -117,9 +144,29 @@ def summarize_records(rows, negative_empty=0, negative_total=0):
             "p_at_5": 0.0,
             "recall_at_5": 0.0,
             "empty_rate": negative_empty / max(1, negative_total),
+            "p50_ms": 0.0,
             "p95_ms": 0.0,
+            "retrieval_p50_ms": 0.0,
+            "retrieval_p95_ms": 0.0,
+            "rerank_p50_ms": 0.0,
+            "rerank_p95_ms": 0.0,
+            "rerank_attempts": 0,
+            "rerank_successes": 0,
+            "rerank_fallbacks": 0,
+            "rerank_fallback_reasons": {},
         }
     count = len(rows)
+    latencies = [row.get("latency_ms", 0.0) for row in rows]
+    retrieval_latencies = [
+        row.get("retrieval_latency_ms", row.get("latency_ms", 0.0))
+        for row in rows
+    ]
+    rerank_latencies = [row.get("rerank_latency_ms", 0.0) for row in rows]
+    fallback_reasons = {}
+    for row in rows:
+        reason = row.get("rerank_fallback_reason")
+        if reason:
+            fallback_reasons[reason] = fallback_reasons.get(reason, 0) + 1
     return {
         "hit_at_5": sum(1.0 for row in rows if row["hit"]) / count,
         "mrr": sum(row["mrr"] for row in rows) / count,
@@ -127,7 +174,19 @@ def summarize_records(rows, negative_empty=0, negative_total=0):
         "p_at_5": sum(row["p_at_5"] for row in rows) / count,
         "recall_at_5": sum(row["recall_at_5"] for row in rows) / count,
         "empty_rate": negative_empty / max(1, negative_total),
-        "p95_ms": _p95([row["latency_ms"] for row in rows]),
+        "p50_ms": _p50(latencies),
+        "p95_ms": _p95(latencies),
+        "retrieval_p50_ms": _p50(retrieval_latencies),
+        "retrieval_p95_ms": _p95(retrieval_latencies),
+        "rerank_p50_ms": _p50(rerank_latencies),
+        "rerank_p95_ms": _p95(rerank_latencies),
+        "rerank_attempts": sum(1 for row in rows if row.get("rerank_attempted")),
+        "rerank_successes": sum(1 for row in rows if row.get("rerank_success")),
+        "rerank_fallbacks": sum(
+            1 for row in rows
+            if row.get("rerank_attempted") and not row.get("rerank_success")
+        ),
+        "rerank_fallback_reasons": fallback_reasons,
     }
 
 
@@ -140,17 +199,26 @@ def _failure_samples(rows):
             "first_rank": row["first_rank"],
             "hit": row["hit"],
             "top": row["top"],
+            "rerank_fallback_reason": row.get("rerank_fallback_reason"),
         }
         for row in rows
         if not row["top1"]
     ]
 
 
-def _p95(values):
+def _percentile(values, fraction):
     if not values:
         return 0.0
     ordered = sorted(values)
-    return ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+    return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))]
+
+
+def _p50(values):
+    return _percentile(values, 0.50)
+
+
+def _p95(values):
+    return _percentile(values, 0.95)
 
 
 def main():
@@ -183,24 +251,41 @@ def main():
         mode: summarize_records(records[mode], negatives[mode], len(NEGATIVE_SET))
         for mode in modes
     }
-
-    baseline_p95 = summaries["baseline"]["p95_ms"]
-    summaries["expanded"]["added_p95_ms"] = max(
-        0.0, summaries["expanded"]["p95_ms"] - baseline_p95
+    summaries["rerank"]["top1_moves"] = sum(
+        1 for baseline_row, rerank_row in zip(records["baseline"], records["rerank"])
+        if not baseline_row["top1"] and rerank_row["top1"]
     )
-    summaries["rerank"]["added_p95_ms"] = max(
-        0.0, summaries["rerank"]["p95_ms"] - baseline_p95
+    summaries["rerank"]["top1_regressions"] = sum(
+        1 for baseline_row, rerank_row in zip(records["baseline"], records["rerank"])
+        if baseline_row["top1"] and not rerank_row["top1"]
     )
+    summaries["expanded"]["added_p95_ms"] = _p95([
+        row["latency_ms"] - baseline_row["latency_ms"]
+        for baseline_row, row in zip(records["baseline"], records["expanded"])
+    ])
+    summaries["rerank"]["added_p95_ms"] = _p95([
+        row["latency_ms"] - baseline_row["latency_ms"]
+        for baseline_row, row in zip(records["baseline"], records["rerank"])
+    ])
 
     gate = gate_result(
         summaries["baseline"],
         summaries["rerank"],
         reranker_enabled=RERANK_ENABLED,
     )
+    rerank_summary = summaries["rerank"]
+    if not RERANK_ENABLED:
+        effective_model_mode = "noop"
+    elif (rerank_summary["rerank_attempts"] > 0
+          and rerank_summary["rerank_successes"] == rerank_summary["rerank_attempts"]):
+        effective_model_mode = "http"
+    else:
+        effective_model_mode = "fallback"
     payload = {
         "date": "2026-11-27",
         "rerank_enabled": RERANK_ENABLED,
         "model_mode": "http" if RERANK_ENABLED else "noop",
+        "effective_model_mode": effective_model_mode,
         "candidate_k": RERANK_CANDIDATE_K,
         "final_k": RERANK_FINAL_K,
         "model": RERANK_MODEL,

@@ -62,3 +62,47 @@ def test_http_reranker_rejects_invalid_result_shape():
 
     with pytest.raises(ValueError, match="results"):
         reranker.rerank("消防通道被占用", candidates(), final_k=2)
+
+def test_http_reranker_rejects_boolean_index():
+    reranker = HTTPReranker(
+        base_url="https://example.test/v1",
+        api_key="secret",
+        model="test-rerank-model",
+        http_post=lambda *args, **kwargs: FakeResponse({
+            "results": [{"index": True, "relevance_score": 0.9}]
+        }),
+    )
+
+    with pytest.raises(ValueError, match="index"):
+        reranker.rerank("消防通道被占用", candidates(), final_k=2)
+
+
+def test_http_reranker_rejects_non_finite_score():
+    reranker = HTTPReranker(
+        base_url="https://example.test/v1",
+        api_key="secret",
+        model="test-rerank-model",
+        http_post=lambda *args, **kwargs: FakeResponse({
+            "results": [{"index": 0, "relevance_score": float("nan")}]
+        }),
+    )
+
+    with pytest.raises(ValueError, match="score"):
+        reranker.rerank("消防通道被占用", candidates(), final_k=2)
+
+
+def test_http_reranker_rejects_duplicate_index():
+    reranker = HTTPReranker(
+        base_url="https://example.test/v1",
+        api_key="secret",
+        model="test-rerank-model",
+        http_post=lambda *args, **kwargs: FakeResponse({
+            "results": [
+                {"index": 0, "relevance_score": 0.9},
+                {"index": 0, "relevance_score": 0.8},
+            ]
+        }),
+    )
+
+    with pytest.raises(ValueError, match="duplicate"):
+        reranker.rerank("消防通道被占用", candidates(), final_k=2)

@@ -26,7 +26,7 @@ def test_gate_result_rejects_hit_drop():
 def test_gate_result_accepts_all_thresholds():
     baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
     rerank = {"hit_at_5": 1.0, "mrr": 0.905, "top1_hits": 55, "empty_rate": 1.0,
-              "added_p95_ms": 250}
+              "added_p95_ms": 250, "rerank_successes": 64, "rerank_attempts": 64}
 
     result = gate_result(baseline, rerank)
     assert result["passed"] is True
@@ -59,3 +59,55 @@ def test_gate_result_rejects_noop_mode():
 def test_evaluate_ranked_rejects_non_positive_k():
     with pytest.raises(ValueError, match="positive"):
         evaluate_ranked([1], {1}, k=0)
+
+def test_gate_result_requires_absolute_hit_at_5_one():
+    baseline = {"hit_at_5": 0.984, "mrr": 0.844, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 0.984, "mrr": 0.875, "top1_hits": 55, "empty_rate": 1.0,
+              "added_p95_ms": 100}
+
+    result = gate_result(baseline, rerank)
+    assert result["passed"] is False
+    assert "1.000" in result["reason"]
+
+
+def test_gate_result_uses_per_query_top1_moves_not_net_gain():
+    baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 1.0, "mrr": 0.905, "top1_hits": 54, "top1_moves": 5,
+              "empty_rate": 1.0, "added_p95_ms": 100, "rerank_successes": 64, "rerank_attempts": 64}
+
+    result = gate_result(baseline, rerank)
+    assert result["passed"] is True
+
+
+def test_gate_result_rejects_incomplete_reranker_success():
+    baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 1.0, "mrr": 0.905, "top1_hits": 55, "top1_moves": 5,
+              "empty_rate": 1.0, "added_p95_ms": 100,
+              "rerank_successes": 63, "rerank_attempts": 64}
+
+    result = gate_result(baseline, rerank, reranker_enabled=True)
+    assert result["passed"] is False
+    assert "success" in result["reason"]
+
+
+def test_gate_result_rejects_negative_empty_rate_regression():
+    baseline = {"hit_at_5": 1.0, "mrr": 0.875, "top1_hits": 50, "empty_rate": 1.0}
+    rerank = {"hit_at_5": 1.0, "mrr": 0.905, "top1_hits": 55, "top1_moves": 5,
+              "empty_rate": 0.9, "added_p95_ms": 100,
+              "rerank_successes": 64, "rerank_attempts": 64}
+
+    result = gate_result(baseline, rerank, reranker_enabled=True)
+    assert result["passed"] is False
+    assert "EmptyRate" in result["reason"]
+
+
+def test_summarize_records_reports_separate_latency_percentiles():
+    row1 = evaluate_ranked([1, 9], {1, 2}, k=5)
+    row1.update({"latency_ms": 10, "retrieval_latency_ms": 8, "rerank_latency_ms": 2})
+    row2 = evaluate_ranked([9, 2], {1, 2}, k=5)
+    row2.update({"latency_ms": 30, "retrieval_latency_ms": 25, "rerank_latency_ms": 5})
+
+    summary = summarize_records([row1, row2], negative_empty=2, negative_total=2)
+
+    assert summary["retrieval_p95_ms"] == 25
+    assert summary["rerank_p95_ms"] == 5

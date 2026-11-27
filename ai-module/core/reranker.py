@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Reranker interface and safe fallback wrapper for retrieval experiments."""
 
+import math
 from typing import Protocol
 
 from config import RERANK_TIMEOUT_SECONDS
@@ -20,17 +21,32 @@ class NoopReranker:
         return list(candidates[:max(0, int(final_k))])
 
 
-def _candidate_ids(candidates: list[dict]) -> list:
-    return [item.get("id") for item in candidates if isinstance(item, dict)]
+
+def _fallback(candidates: list[dict], final_k: int, reason: str) -> dict:
+    return {
+        "items": candidates[:final_k],
+        "used_reranker": False,
+        "fallback_reason": reason,
+        "reranked_count": 0,
+        "filled_from_original": min(final_k, len(candidates)),
+    }
 
 
-def safe_rerank(reranker, query: str, candidates: list[dict], final_k: int,
-                cancellation=None, timeout_seconds: float = RERANK_TIMEOUT_SECONDS) -> list[dict]:
-    """Run a reranker, validating output and falling back to original order."""
+def _valid_score(item: dict) -> bool:
+    score = item.get("rerank_score")
+    return (not isinstance(score, bool)
+            and isinstance(score, (int, float))
+            and math.isfinite(float(score)))
+
+
+def safe_rerank_outcome(reranker, query: str, candidates: list[dict], final_k: int,
+                        cancellation=None, timeout_seconds: float = RERANK_TIMEOUT_SECONDS,
+                        require_score: bool = False) -> dict:
+    """Run a reranker and return validated items plus fallback diagnostics."""
     candidates = list(candidates or [])
     final_k = max(0, int(final_k))
     if not candidates or final_k == 0:
-        return []
+        return _fallback(candidates, final_k, "no_candidates")
 
     try:
         ranked = reranker.rerank(
@@ -42,26 +58,66 @@ def safe_rerank(reranker, query: str, candidates: list[dict], final_k: int,
         )
     except StreamCancelled:
         raise
-    except Exception:
-        return candidates[:final_k]
+    except Exception as exc:
+        return _fallback(candidates, final_k, f"exception:{type(exc).__name__}")
 
-    if not isinstance(ranked, list) or any(not isinstance(item, dict) for item in ranked):
-        return candidates[:final_k]
+    if not isinstance(ranked, list):
+        return _fallback(candidates, final_k, "non_list_result")
+    if not ranked:
+        return _fallback(candidates, final_k, "empty_result")
 
-    original_ids = _candidate_ids(candidates)
-    ranked_ids = _candidate_ids(ranked)
-    original_set = set(original_ids)
+    candidates_by_id = {
+        item.get("id"): item
+        for item in candidates
+        if isinstance(item, dict) and item.get("id") is not None
+    }
+    selected = []
+    selected_ids = set()
+    for item in ranked:
+        if not isinstance(item, dict):
+            return _fallback(candidates, final_k, "malformed_candidate")
+        item_id = item.get("id")
+        if item_id not in candidates_by_id:
+            return _fallback(candidates, final_k, "unknown_id")
+        if item_id in selected_ids:
+            return _fallback(candidates, final_k, "duplicate_id")
+        if "rerank_score" in item or require_score:
+            if not _valid_score(item):
+                return _fallback(candidates, final_k, "invalid_score")
+        original = dict(candidates_by_id[item_id])
+        if "rerank_score" in item:
+            original["rerank_score"] = float(item["rerank_score"])
+        selected.append(original)
+        selected_ids.add(item_id)
+        if len(selected) >= final_k:
+            break
 
-    if (not ranked_ids or len(ranked_ids) != len(set(ranked_ids))
-            or any(item_id not in original_set for item_id in ranked_ids)):
-        return candidates[:final_k]
-
-    selected = list(ranked[:final_k])
-    selected_ids = [item.get("id") for item in selected]
+    reranked_count = len(selected)
     for item in candidates:
         if len(selected) >= final_k:
             break
-        if item.get("id") not in selected_ids:
+        item_id = item.get("id") if isinstance(item, dict) else None
+        if item_id not in selected_ids:
             selected.append(item)
-            selected_ids.append(item.get("id"))
-    return selected
+            selected_ids.add(item_id)
+
+    return {
+        "items": selected,
+        "used_reranker": reranked_count > 0,
+        "fallback_reason": None,
+        "reranked_count": reranked_count,
+        "filled_from_original": max(0, len(selected) - reranked_count),
+    }
+
+
+def safe_rerank(reranker, query: str, candidates: list[dict], final_k: int,
+                cancellation=None, timeout_seconds: float = RERANK_TIMEOUT_SECONDS) -> list[dict]:
+    """Run a reranker, validating output and falling back to original order."""
+    return safe_rerank_outcome(
+        reranker,
+        query,
+        candidates,
+        final_k,
+        cancellation=cancellation,
+        timeout_seconds=timeout_seconds,
+    )["items"]

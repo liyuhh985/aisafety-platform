@@ -1,7 +1,7 @@
 import pytest
 
 from core.cancellation import StreamCancelled
-from core.reranker import NoopReranker, safe_rerank
+from core.reranker import NoopReranker, safe_rerank, safe_rerank_outcome
 
 
 class StubReranker:
@@ -32,6 +32,16 @@ class ErrorReranker:
 class MixedMalformedReranker:
     def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
         return [candidates[0], "not-a-candidate"]
+
+
+class TamperedReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [{"id": 2, "title": "tampered", "rerank_score": 0.9}]
+
+
+class NonFiniteScoreReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [{"id": 2, "title": "two", "rerank_score": float("nan")}]
 
 
 class CancelledReranker:
@@ -90,3 +100,29 @@ def test_safe_rerank_falls_back_on_mixed_non_dict_result():
 def test_safe_rerank_propagates_cancellation():
     with pytest.raises(StreamCancelled):
         safe_rerank(CancelledReranker(), "q", candidates(), 2)
+
+def test_safe_rerank_outcome_reports_valid_rerank():
+    outcome = safe_rerank_outcome(StubReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in outcome["items"]] == [2, 1]
+    assert outcome["used_reranker"] is True
+    assert outcome["fallback_reason"] is None
+
+
+def test_safe_rerank_outcome_reports_fallback_reason():
+    outcome = safe_rerank_outcome(ErrorReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in outcome["items"]] == [1, 2]
+    assert outcome["used_reranker"] is False
+    assert "RuntimeError" in outcome["fallback_reason"]
+
+
+def test_safe_rerank_reconstructs_candidate_fields_from_original():
+    result = safe_rerank(TamperedReranker(), "q", candidates(), 2)
+    assert result[0]["id"] == 2
+    assert result[0]["title"] == "two"
+    assert result[0]["rerank_score"] == 0.9
+
+
+def test_safe_rerank_rejects_non_finite_score():
+    outcome = safe_rerank_outcome(NonFiniteScoreReranker(), "q", candidates(), 2)
+    assert [item["id"] for item in outcome["items"]] == [1, 2]
+    assert outcome["used_reranker"] is False

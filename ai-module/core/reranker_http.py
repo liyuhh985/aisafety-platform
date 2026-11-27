@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """HTTP reranker adapter for an OpenAI-compatible rerank endpoint."""
 
+import math
 import requests
 
 
@@ -50,15 +51,21 @@ class HTTPReranker:
             raise ValueError("rerank response results must be a list")
 
         ranked = []
+        seen_indices = set()
         for row in results:
             if not isinstance(row, dict):
                 raise ValueError("rerank result must be an object")
             index = row.get("index")
             score = row.get("relevance_score", row.get("score"))
-            if not isinstance(index, int) or index < 0 or index >= len(candidates):
+            if (isinstance(index, bool) or not isinstance(index, int)
+                    or index < 0 or index >= len(candidates)):
                 raise ValueError("rerank result index out of range")
-            if not isinstance(score, (int, float)):
-                raise ValueError("rerank result score must be numeric")
+            if index in seen_indices:
+                raise ValueError("rerank result contains duplicate index")
+            if (isinstance(score, bool) or not isinstance(score, (int, float))
+                    or not math.isfinite(float(score))):
+                raise ValueError("rerank result score must be finite numeric")
+            seen_indices.add(index)
             item = dict(candidates[index])
             item["rerank_score"] = float(score)
             ranked.append(item)
