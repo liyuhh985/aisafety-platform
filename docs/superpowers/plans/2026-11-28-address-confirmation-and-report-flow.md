@@ -422,3 +422,28 @@ Expected:
 - Changing the current report wording unless it violates the address/task gate contract.
 - Replacing AMap with a different provider.
 - Changing production environment secrets.
+---
+
+## Post-Smoke Finding: Server-Side Address Search Fallback
+
+**Date:** 2026-11-28
+
+**Observation:** On the deployed page, the address picker is rendered and the confirmation gate works, but `AMap.PlaceSearch` returns `地址搜索失败` for the existing JavaScript key. The backend `AMAP_WEB_KEY` geocoder succeeds for the same concrete address. This means the browser key is not a reliable search transport.
+
+### Task 5: Add a backend AMap search fallback
+
+**Files:**
+- Modify: `ai-module/tools/amap_geo.py`
+- Modify: `ai-module/server.py`
+- Modify: `safety-web/src/main/java/com/safety/web/service/AiService.java`
+- Modify: `safety-web/src/main/java/com/safety/web/controller/AiController.java`
+- Modify: `frontend/src/components/AddressPicker.vue`
+- Add: `ai-module/tests/test_amap_search.py`
+- Modify: `safety-web/src/test/java/com/safety/web/service/AiServiceInternalTokenTest.java`
+
+- [ ] Add a failing Python test for parsing AMap `place/text` POIs and preserving `name`, `address`, `district`, and coordinates.
+- [ ] Add a Java `AiService` proxy test for `/address/search`.
+- [ ] Implement `search_places(keyword)` with the server-side `AMAP_WEB_KEY`; never expose that key to the browser.
+- [ ] Add `GET /api/ai/address/search` in Python and the Java proxy.
+- [ ] In `AddressPicker`, use the browser AMap `PlaceSearch` first, then call the backend endpoint when the browser key/search is unavailable.
+- [ ] Run Python, Java, frontend tests/build; deploy the three components; verify a real online address search and confirm payload.
