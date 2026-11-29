@@ -33,6 +33,7 @@ from config import (
 from core.cancellation import CancellationToken, StreamCancelled
 from db_config import DB_CONFIG
 from tools import db_pool
+from tools.bm25_search import bm25_search, tokenize as _tokenize_keyword
 
 EMBEDDING_CACHE_FILE = os.path.join(os.path.dirname(__file__), "..", "db", "case_embeddings.json")
 LOGGER = logging.getLogger(__name__)
@@ -112,124 +113,13 @@ def _raise_for_cancel_or_timeout(exc: Exception,
         raise RetrievalTimeout("retrieval dependency timed out") from exc
 
 
-# ====== 关键词分支：分词 OR 召回 + Python 打分排序 ======
-
-# 语料规模（案例 231 / 法规 129 / 知识 30）远小于该上限，所以"扫全量候选、在 Python 里打分"
-# 是精确的；语料涨到接近这个量级时要一起调大（超过后截断会退化成按 id 丢尾部候选）。
-_KEYWORD_SCAN_CAP = 500
-
-# 短于 2 个字的 token 信息量太低（"的""在"），丢掉。
-_KEYWORD_TOKEN_MIN_LEN = 2
-
-# 槽位值里常见的中文顿号/逗号/分号，切开后每个词更有机会命中。
-# 刻意**不切 "/"**：分类标签里有"井盖缺失/破损""排水/积水""占道经营/乱堆乱放"，
-# 切开会让"破损""积水"这类泛词单独进 LIKE，反而污染结果。
-_KEYWORD_TOKEN_SEPARATORS = "、，,;；"
-
-_KEYWORD_FIELD_SPECS = {
-    "tb_hazard_case": {
-        "columns": ("id", "title", "description", "category", "severity", "city",
-                    "casualties", "cause", "rectification", "regulation_ref", "verdict"),
-        "search_fields": ("category", "title", "description"),
-        "bonus_fields": ("title",),
-    },
-    "tb_regulation": {
-        "columns": ("id", "law_name", "article", "content", "category", "keywords"),
-        "search_fields": ("category", "law_name", "keywords", "content"),
-        "bonus_fields": ("law_name",),
-    },
-    "tb_hazard_knowledge": {
-        "columns": ("id", "title", "content", "category", "region", "source"),
-        "search_fields": ("title", "content"),
-        "bonus_fields": ("title",),
-    },
-}
-
-def _tokenize_keyword(keyword: str) -> list[str]:
-    """切词 → 丢过短 token → 去重。
-
-    刻意**不区分**"类别标签 token"：标签命中 category 字段时拿到的就是同小类案例，
-    这是纯向量检索给不了的精度，丢掉它是净损失（评测实测：改前 Hit@5 1.000/MRR 0.984
-    → 丢掉标签后 0.938/0.854）。标签块占住前排的问题改为在合并顺序上解决 ——
-    见 HybridSearcher._merge_results（向量在前、关键词只补尾部名额）。
-
-    返回空列表表示"这个串没有词汇级信号"，调用方直接返回空结果、交给纯向量检索
-    （绝不能落到 LIKE '%%'，那会匹配全表）。
-    """
-    text = (keyword or "").strip()
-    if not text:
-        return []
-    for separator in _KEYWORD_TOKEN_SEPARATORS:
-        text = text.replace(separator, " ")
-    tokens: list[str] = []
-    for raw in text.split():
-        token = raw.strip()
-        if len(token) < _KEYWORD_TOKEN_MIN_LEN:
-            continue
-        if token not in tokens:
-            tokens.append(token)
-    return tokens
-
-
-def _like_pattern(token: str) -> str:
-    """把 token 变成 LIKE 模式串，并转义 LIKE 通配符（% _ \\）。"""
-    escaped = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
-def _rank_keyword_rows(table: str, rows, tokens: list[str]) -> list[tuple]:
-    """按 命中 token 数↓ → 标题类字段命中数↓ → id↑ 排序，返回 [(hits, bonus, id, row)]。
-
-    排序刻意放在 Python 里做：MySQL 那边只负责"召回宽候选"，不负责决定顺序
-    （改动前没有 ORDER BY，LIMIT 拿到的是按 id 排的任意 3 条）。
-    """
-    spec = _KEYWORD_FIELD_SPECS[table]
-    columns = spec["columns"]
-    search_idx = [columns.index(field) for field in spec["search_fields"]]
-    bonus_idx = [columns.index(field) for field in spec["bonus_fields"]]
-    id_idx = columns.index("id")
-    scored = []
-    for row in rows:
-        hits = 0
-        bonus = 0
-        for token in tokens:
-            needle = token.lower()
-            matched_bonus = False
-            matched_any = False
-            for idx in search_idx:
-                value = row[idx]
-                if value and needle in str(value).lower():
-                    matched_any = True
-                    if idx in bonus_idx:
-                        matched_bonus = True
-            if matched_any:
-                hits += 1
-                if matched_bonus:
-                    bonus += 1
-        scored.append((-hits, -bonus, row[id_idx], row))
-    scored.sort(key=lambda item: (item[0], item[1], item[2]))
-    return scored
-
-
-def _keyword_row_to_dict(table: str, row) -> dict:
-    """把数据库行还原成调用方依赖的 dict 结构（与改动前逐一对应）。"""
-    if table == "tb_regulation":
-        return {"id": row[0], "title": f"{row[1]} {row[2]}", "description": row[3],
-                "category": row[4], "keywords": row[5]}
-    if table == "tb_hazard_case":
-        return {"table": "tb_hazard_case", "id": row[0], "title": row[1],
-                "description": row[2], "category": row[3], "severity": row[4],
-                "city": row[5], "casualties": row[6], "cause": row[7],
-                "rectification": row[8], "regulation_ref": row[9], "verdict": row[10]}
-    return {"table": "tb_hazard_knowledge", "id": row[0], "title": row[1],
-            "content": row[2], "category": row[3], "region": row[4], "source": row[5]}
-
+# ====== 关键词检索（BM25） ======
 
 class HybridSearcher:
     """
     混合检索器:
     1. 向量检索 — embedding 语义相似度匹配 top-K
-    2. 关键词检索 — MySQL LIKE 精确匹配
+    2. 关键词检索 — BM25 中文分词排序
     3. 合并去重 — 加权排序返回
     """
 
@@ -552,50 +442,16 @@ class HybridSearcher:
     def keyword_search(keyword: str, table: str, limit: int = 3,
                        cancellation: CancellationToken | None = None,
                        timeout_seconds: float = RETRIEVAL_TIMEOUT_SECONDS) -> list[dict]:
-        """关键词匹配：分词 OR 召回 + Python 打分排序（不是整串 LIKE）。
-
-        改动前是拿整串做 `LIKE '%整串%'`，而生产传进来的是「小类标签 + 槽位值」
-        （见 core.assistant_graph._pick_keyword），所以只有整串恰好是某个字段的连续子串
-        时才会命中 —— 槽位一多就恒为 0 命中，混合检索退化成纯向量检索。
-
-        现在：按空白/顿号切 token，每个 token 做 OR 匹配，取宽候选后在 Python 里按
-        "命中 token 数 → 标题类字段 → id" 排序。token 里包含小类标签是**故意**的
-        （标签命中 category 等于同小类过滤，是精度来源）；它占住前排的问题由
-        _merge_results 的"向量在前"解决。切不出 token 就返回 []，交给纯向量检索。
-        """
-        _check_cancelled(cancellation)
-        spec = _KEYWORD_FIELD_SPECS.get(table)
-        if spec is None:
+        """BM25 keyword retrieval over a cached in-process index."""
+        if table not in TABLE_TO_COLLECTION:
             raise ValueError(f"Unsupported retrieval table: {table}")
-        tokens = _tokenize_keyword(keyword)
-        if not tokens:
-            return []
-        conn, closer = _mysql_connection(timeout_seconds, cancellation)
-        try:
-            with conn.cursor() as cur:
-                columns = ", ".join(spec["columns"])
-                clauses = []
-                params: list = []
-                for field in spec["search_fields"]:
-                    clauses.append(
-                        "(" + " OR ".join(f"{field} LIKE %s" for _ in tokens) + ")")
-                    params.extend(_like_pattern(token) for token in tokens)
-                sql = (f"SELECT {columns} FROM {table} WHERE " + " OR ".join(clauses)
-                       + " ORDER BY id ASC LIMIT %s")
-                params.append(_KEYWORD_SCAN_CAP)
-                cur.execute(sql, params)
-                rows = cur.fetchall()
-        except StreamCancelled:
-            raise
-        except Exception as exc:
-            _raise_for_cancel_or_timeout(exc, cancellation)
-            raise
-        finally:
-            if cancellation:
-                cancellation.unregister(closer)
-            db_pool.retrieval_pool().release(conn)
-        ranked = _rank_keyword_rows(table, rows, tokens)
-        return [_keyword_row_to_dict(table, item[3]) for item in ranked[:max(0, limit)]]
+        return bm25_search(
+            keyword,
+            table,
+            limit=limit,
+            cancellation=cancellation,
+            timeout_seconds=timeout_seconds,
+        )
 
 
     # ====== 混合检索 ======
@@ -644,7 +500,16 @@ class HybridSearcher:
             raise
         except RetrievalTimeout:
             _check_cancelled(cancellation)
-            return self._degraded_result(query, table)
+            getattr(self, "logger", LOGGER).warning("BM25 keyword retrieval timed out source=%s; using vector-only results", table)
+            keyword_results = []
+        except Exception as exc:  # noqa: BLE001
+            _check_cancelled(cancellation)
+            getattr(self, "logger", LOGGER).warning(
+                "BM25 keyword retrieval unavailable source=%s reason_type=%s; using vector-only results",
+                table,
+                type(exc).__name__,
+            )
+            keyword_results = []
 
         merged = self._merge_results(keyword_results, vector_results, vector_k, keyword_k)
 

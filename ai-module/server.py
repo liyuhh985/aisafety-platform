@@ -87,6 +87,20 @@ async def _lifespan(_app):
             t.start()
         logger.info("hazard create worker started inline")
     _log_backend_choice()
+
+    def _warm_retrieval_indexes():
+        try:
+            from tools.bm25_search import warm_bm25_indexes
+            warm_bm25_indexes()
+            logger.info("BM25 retrieval indexes warmed")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("BM25 retrieval index warmup failed: %s", type(exc).__name__)
+
+    threading.Thread(
+        target=_warm_retrieval_indexes,
+        name="bm25-warmup",
+        daemon=True,
+    ).start()
     try:
         yield
     finally:
