@@ -1,8 +1,11 @@
 # 总体架构（当前真相）
 
-> 状态：current
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
+> 状态：historical
 > 最后核对：2026-10-11
-> 事实来源：当前代码与公开部署文档。
+> 事实来源：当前代码 + 线上部署形态（`docs/deployment/safety-platform-deployment.md`）。
 
 ## 1. 运行时拓扑
 
@@ -51,6 +54,7 @@ tests/                  pytest
 eval/                   检索/分类/报告评测（eval_queries, eval_metrics, eval_retrieval, ...）
 db/schema/              建表与迁移（migrate*.py / *.sql）
 db/seed/                语料录入与数据修复（data_* / append_* / enrich_* / import_*）
+db/experiments/         一次性度量与诊断（measure_* / g1_ / g3_ / g5_）
 db/load_hazard_create_mq.py  建单 MQ 压测脚本（运维用）
 ```
 
@@ -133,11 +137,9 @@ db/load_hazard_create_mq.py  建单 MQ 压测脚本（运维用）
 
 - Java：`mvn package`（缺省 profile `local`）。
 - Python：`venv/bin/python3 -u server.py`（端口 8000）；MQ worker 另起 `venv/bin/python3 -u hazard_create_worker.py`（单实例）。
-- 部署见 `docs/deployment/safety-platform-deployment.md`（主入口，含 RabbitMQ / worker / 开关 / 回滚）与 `docs/milvus-remote-runbook.md`。
+- 部署见 `docs/deployment/safety-platform-deployment.md`（主入口，含 RabbitMQ / worker / 开关 / 回滚）与 `AI_DEPLOYMENT_INDEX.md`、`docs/milvus-remote-runbook.md`。
 - 仓库内**无 CI 配置**（无 `.github/workflows/*`、无 Jenkinsfile）；部署目前是手动 Runbook。
 
 ## 9. 敏感约定
 
 `.env`、`application-local.yml`、真实密码/密钥/Token 一律不入库、不入文档、不入聊天。
-
-

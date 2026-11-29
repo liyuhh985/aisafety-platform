@@ -2,7 +2,7 @@
 """AI 建任务 MQ worker（独立进程）：Relay + ResultConsumer 一起跑。
 
 启动： python hazard_create_worker.py
-生产：systemd 单独托管一个进程（见 docs/current/ai-hazard-create-mq.md）。
+生产：systemd 单独托管一个进程（见 docs/current/reliability-and-consistency.md）。
 本地：也可设 HAZARD_CREATE_WORKER_INLINE=true 跑在 FastAPI lifespan 里（server.py）。
 
 为什么独立进程：relay/consumer 是后台消费者，不是 HTTP 请求的一部分 ——

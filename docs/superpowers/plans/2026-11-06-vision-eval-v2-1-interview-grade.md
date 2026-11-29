@@ -1095,7 +1095,7 @@ Expected: forbidden terms appear only in the explicit forbidden-claim section.
 
 **Files:**
 - Modify: `ai-module/eval/vision/v2/PROTOCOL.md`
-- Modify: `docs/current/interview-progress.md`
+- Modify: `docs/interview/interview-progress.md`
 - Modify: `docs/superpowers/plans/2026-11-06-vision-eval-v2.md`
 - Modify: current docs index if present.
 
@@ -1138,7 +1138,7 @@ Expected: all tests pass and forbidden terms appear only in the explicit forbidd
 - [ ] **Step 5: Commit documentation**
 
 ```powershell
-git add ai-module/eval/vision/v2/PROTOCOL.md docs/current/interview-progress.md docs/superpowers/plans/2026-11-06-vision-eval-v2.md
+git add ai-module/eval/vision/v2/PROTOCOL.md docs/interview/interview-progress.md docs/superpowers/plans/2026-11-06-vision-eval-v2.md
 git commit -m "docs: publish vision v2.1 evidence chain"
 ```
 

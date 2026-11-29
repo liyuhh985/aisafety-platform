@@ -1,0 +1,287 @@
+{
+  "schema_version": "retrieval-baseline-refresh/v2",
+  "date": "2026-11-26",
+  "status": "completed",
+  "mode": "read_only",
+  "not_production_validation": true,
+  "workspace": "E:\\java\\newProject",
+  "local_git_head": "0f4e998304a4721b8f70ceb81417c03ce07c631b",
+  "execution": {
+    "method": "ssh_execute_on_cloud_host",
+    "ssh_host": "ubuntu@106.53.219.214",
+    "remote_working_directory": "/home/ubuntu/ai-module",
+    "command": "venv/bin/python3 eval/eval_retrieval.py",
+    "python_environment": "venv",
+    "pymilvus_version": "2.6.10",
+    "mysql_endpoint": "127.0.0.1:3306",
+    "milvus_endpoint": "127.0.0.1:19530",
+    "used_mysql_fallback": false,
+    "mock_used": false,
+    "elapsed_seconds": 54.1,
+    "error_markers": 0
+  },
+  "code_identity": {
+    "eval_retrieval_sha256": "8ae8a3d5832eade4e7f9b3e1bc8dc35c8340ac75f33e08c6cb4e25a87ba1f75f",
+    "assistant_graph_sha256": "0e5ce53115853a65567516647a5c11d80a055c571774028a0fb96054018db87c",
+    "hybrid_search_sha256": "1f81cabec704dd409533ef7d27c11f7fee715c7521f6bbfa96363e71318ffa71",
+    "slot_schemas_sha256": "030b379a832c4bb51c2e2bd33f3516a599fb4c05d7f709df77b64a85f2cca3b4",
+    "local_and_remote_match": true
+  },
+  "output_artifact": {
+    "local_path": "ai-module/db/eval_retrieval_output.txt",
+    "remote_path": "/home/ubuntu/ai-module/db/eval_retrieval_output.txt",
+    "local_sha256": "5f5452511a957b821fa203f6ecd7d02903ba04a81d30536303ef6d70cc9492fd",
+    "remote_sha256": "5f5452511a957b821fa203f6ecd7d02903ba04a81d30536303ef6d70cc9492fd",
+    "local_size_bytes": 34891
+  },
+  "external_access_check": {
+    "ssh_port_22_reachable": true,
+    "mysql_public_tcp_reachable": false,
+    "milvus_public_tcp_reachable": false,
+    "mysql_listen_scope": "127.0.0.1:3306",
+    "milvus_listen_scope": "127.0.0.1:19530",
+    "ufw_status": "inactive",
+    "explicit_host_iptables_rules_for_3306_or_19530": false,
+    "cloud_security_group_visible_from_host": false,
+    "conclusion": "services bind to loopback and external database ports are not publicly reachable; exact cloud-network blocking layer is not observable from the host"
+  },
+  "first_local_attempt": {
+    "result": "aborted",
+    "mysql_connect_timeout_seconds_observed": 11.8,
+    "reason": "public MySQL and Milvus ports unreachable"
+  },
+  "local_tunnel_attempt": {
+    "result": "aborted",
+    "reason": "pymilvus missing locally caused MySQL fallback; stopped before accepting fallback metrics",
+    "used_as_result": false
+  },
+  "fixtures": {
+    "current_case_count": 231,
+    "positive_queries": 64,
+    "explicit_queries": 32,
+    "colloquial_queries": 32,
+    "negative_queries": 10,
+    "covered_subcategories": 32,
+    "total_subcategories": 32,
+    "current_script_scenarios": [
+      "槽位空",
+      "槽位有值",
+      "槽位有值(schema键)"
+    ],
+    "baseline_scenarios": [
+      "槽位空",
+      "槽位有值"
+    ]
+  },
+  "current_metrics": {
+    "negative_empty_rate": 1.0,
+    "scenarios": {
+      "slot_empty": {
+        "n": 64,
+        "hit_at_5": 1.0,
+        "mrr": 0.878,
+        "p_at_5": 0.744,
+        "p_ret": 0.837,
+        "recall_at_5": 0.545,
+        "recall_at_5_ceiling": 0.739,
+        "major_hit_at_5": 1.0,
+        "avg_returned": 4.5,
+        "keyword_branch_used": "64/64"
+      },
+      "slot_filled": {
+        "n": 64,
+        "hit_at_5": 1.0,
+        "mrr": 0.875,
+        "p_at_5": 0.7,
+        "p_ret": 0.787,
+        "recall_at_5": 0.521,
+        "recall_at_5_ceiling": 0.739,
+        "major_hit_at_5": 1.0,
+        "avg_returned": 4.5,
+        "keyword_branch_used": "64/64"
+      },
+      "slot_filled_schema_key": {
+        "n": 64,
+        "hit_at_5": 1.0,
+        "mrr": 0.875,
+        "p_at_5": 0.669,
+        "p_ret": 0.749,
+        "recall_at_5": 0.499,
+        "recall_at_5_ceiling": 0.739,
+        "major_hit_at_5": 1.0,
+        "avg_returned": 4.4,
+        "keyword_branch_used": "64/64"
+      }
+    }
+  },
+  "historical_baseline": {
+    "source": "ai-module/db/eval_retrieval_baseline.txt",
+    "elapsed_seconds": 151.8,
+    "case_count": 231,
+    "negative_empty_rate": 1.0,
+    "scenarios": {
+      "slot_empty": {
+        "n": 64,
+        "hit_at_5": 1.0,
+        "mrr": 0.984,
+        "p_at_5": 0.781,
+        "p_ret": 0.871,
+        "recall_at_5": 0.572,
+        "recall_at_5_ceiling": 0.739,
+        "major_hit_at_5": 1.0,
+        "avg_returned": 4.5,
+        "keyword_branch_used": "64/64"
+      },
+      "slot_filled": {
+        "n": 64,
+        "hit_at_5": 0.906,
+        "mrr": 0.844,
+        "p_at_5": 0.431,
+        "p_ret": 0.742,
+        "recall_at_5": 0.321,
+        "recall_at_5_ceiling": 0.739,
+        "major_hit_at_5": 0.938,
+        "avg_returned": 2.9,
+        "keyword_branch_used": "0/64"
+      }
+    }
+  },
+  "diff_vs_baseline": {
+    "slot_empty": {
+      "hit_at_5": 0.0,
+      "mrr": -0.106,
+      "p_at_5": -0.037,
+      "p_ret": -0.034,
+      "recall_at_5": -0.027,
+      "major_hit_at_5": 0.0,
+      "avg_returned": 0.0,
+      "keyword_branch_used": 0
+    },
+    "slot_filled": {
+      "hit_at_5": 0.094,
+      "mrr": 0.031,
+      "p_at_5": 0.269,
+      "p_ret": 0.045,
+      "recall_at_5": 0.2,
+      "major_hit_at_5": 0.062,
+      "avg_returned": 1.6,
+      "keyword_branch_used": 64
+    },
+    "negative_empty_rate": 0.0,
+    "elapsed_seconds": -97.7
+  },
+  "failure_samples": {
+    "current_miss_count": 0,
+    "current_major_only_count": 0,
+    "current_rank_later_per_scenario": 14,
+    "current_rank_later_categories": {
+      "slot_empty": [
+        "车辆占道 rank=2",
+        "交通设施损坏 rank=4",
+        "消防设施故障 rank=3",
+        "危房 rank=2",
+        "违规搭建 rank=2",
+        "施工临时用电 rank=2",
+        "其他 rank=2"
+      ],
+      "slot_filled": [
+        "交通设施损坏 rank=4",
+        "消防设施故障 rank=2",
+        "危房 rank=4",
+        "违规搭建 rank=2",
+        "裸露/老化电线 rank=2",
+        "施工临时用电 rank=2",
+        "其他 rank=2"
+      ],
+      "slot_filled_schema_key": [
+        "交通设施损坏 rank=4",
+        "消防设施故障 rank=2",
+        "危房 rank=4",
+        "裸露/老化电线 rank=2",
+        "燃气泄漏 rank=2",
+        "施工临时用电 rank=2",
+        "其他 rank=2"
+      ]
+    },
+    "historical_baseline_anomalies": [
+      "交通设施损坏 MISS A/B",
+      "其他 MISS A/B",
+      "危房 major-only A/B",
+      "消防设施故障 rank=2 A/B",
+      "裸露/老化电线 rank=2 A/B",
+      "燃气泄漏 rank=2 A/B",
+      "施工临时用电 rank=2 A/B"
+    ]
+  },
+  "keyword_analysis": {
+    "baseline_slot_filled_count": "0/64",
+    "current_slot_filled_count": "64/64",
+    "current_schema_key_slot_filled_count": "64/64",
+    "current_fixture_no_token_categories": 0,
+    "current_tokenizer_keeps_category_label": true,
+    "conclusion": "baseline 0/64 reflects an older measurement/tokenization contract and does not reproduce in current code or current live run"
+  },
+  "schema_key_analysis": {
+    "source": "ai-module/core/slot_schemas.py -> ai-module/core/assistant_graph.py:_pick_keyword",
+    "legacy_fixture_vs_schema_mismatch_count": 17,
+    "legacy_fixture_vs_schema_mismatch_subcategories": [
+      "deep_pit",
+      "elevator_inspection",
+      "elevator_stopped",
+      "elevator_trapped",
+      "fire_water_abnormal",
+      "garbage_pile",
+      "gas_leak",
+      "gas_pipe_aging",
+      "illegal_structure",
+      "illegal_wiring",
+      "no_barrier",
+      "no_warning",
+      "other",
+      "scaffold_guard",
+      "sewage_odor",
+      "street_light_pole",
+      "traffic_facility_damage"
+    ],
+    "exposed_wire": {
+      "taxonomy_code": "exposed_wire",
+      "schema_keys": [
+        "source",
+        "contact"
+      ],
+      "legacy_fixture_key": "source",
+      "wire_fault_key_present": false,
+      "current_keyword_hits": 3,
+      "current_rank": 2
+    }
+  },
+  "keyword_search_rules": {
+    "case_search_fields": [
+      "category",
+      "title",
+      "description"
+    ],
+    "token_rule": "split on whitespace and Chinese separators; retain category label; discard tokens shorter than 2; do not split /",
+    "candidate_scan_cap": 500,
+    "missing_fields": [
+      "cause",
+      "rectification",
+      "verdict"
+    ]
+  },
+  "top_failure_modes": [
+    "slot key contract mismatch: 17/32 legacy fixture keys are not read by current schema-key picker",
+    "historical baseline is stale: keyword branch 0/64 vs current 64/64 and tokenization contract differs",
+    "rank-1 instability: 14/64 queries per scenario have first relevant result at rank 2-4",
+    "top-5 precision/recall remain below design ceiling even when Hit@5=1.000",
+    "keyword matching searches only category/title/description with min token length 2, slash not split, and candidate cap 500"
+  ],
+  "observations": [
+    "real deployment environment run completed through SSH",
+    "MySQL and Milvus are loopback-bound and external ports time out",
+    "SSH access works and was used to execute the read-only evaluation",
+    "output artifact was generated by the evaluation script and copied back with matching SHA256",
+    "historical artifacts are not treated as current production metrics",
+    "no rerank or chunking recommendation is made from this evidence"
+  ]
+}

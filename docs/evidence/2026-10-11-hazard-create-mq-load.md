@@ -2,8 +2,8 @@
 
 > **状态**：4 组已实测（2026-10-11，云端生产库，受控造数并清理）。Relay 批量化后，50/500 达到面试级目标（p95<10s）；100/1000 暴露 2 vCPU MySQL 死锁边界，作为容量上限记录，不再无限追高。
 > **脚本**：`ai-module/db/load_hazard_create_mq.py`
-> **计划**：`私有历史设计文档` Task 9
-> **契约**：`docs/current/ai-hazard-create-mq.md`
+> **计划**：`docs/superpowers/plans/2026-10-10-ai-hazard-mq-hardening.md` Task 9
+> **契约**：`docs/current/reliability-and-consistency.md`
 
 ## 1. 目的
 
@@ -218,7 +218,7 @@ Relay 批量化前的结果：2000 / 0 / 0 全部终态，p50=41.942s / p95=80.2
 ## 7. 调参清单（Task 9 Step 3）
 
 压测出现「延迟随并发线性增长但没错」时，按**最窄那一环**调；当前已知闸门见
-`docs/current/ai-hazard-create-mq.md` 附录 C。
+`docs/current/reliability-and-consistency.md` 附录 C。
 
 | 环节 | 当前值 | 位置 | 调参动作 |
 |---|---|---|---|

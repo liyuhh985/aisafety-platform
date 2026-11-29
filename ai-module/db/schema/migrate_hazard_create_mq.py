@@ -3,7 +3,7 @@
 
 幂等：每步先探测再改，可重复执行。
 执行： python db/schema/migrate_hazard_create_mq.py
-上游设计：docs/current/ai-hazard-create-mq.md
+上游设计：docs/current/reliability-and-consistency.md
 """
 import os
 import sys

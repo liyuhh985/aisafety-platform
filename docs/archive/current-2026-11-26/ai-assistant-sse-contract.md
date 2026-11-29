@@ -1,6 +1,9 @@
 # AI 助手 SSE 契约（当前真相）
 
-> 状态：current
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
+> 状态：historical
 > 最后核对：2026-11-01
 > 事实来源：`safety-web/.../AiController.java`、`AiService.java`、`ai-module/server.py`、`ai-module/core/assistant_graph.py`。
 > 前端要求：**只渲染后端推来的事件，不要在前端再写一套状态/文案映射。**
