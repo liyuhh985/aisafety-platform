@@ -106,3 +106,8 @@ def test_http_reranker_rejects_duplicate_index():
 
     with pytest.raises(ValueError, match="duplicate"):
         reranker.rerank("消防通道被占用", candidates(), final_k=2)
+
+def test_http_reranker_documents_siliconflow_bge_compatibility():
+    import core.reranker_http as reranker_http
+
+    assert "SiliconFlow/BGE-compatible" in reranker_http.__doc__

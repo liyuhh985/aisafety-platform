@@ -21,7 +21,6 @@ class NoopReranker:
         return list(candidates[:max(0, int(final_k))])
 
 
-
 def _fallback(candidates: list[dict], final_k: int, reason: str) -> dict:
     return {
         "items": candidates[:final_k],
@@ -37,6 +36,16 @@ def _valid_score(item: dict) -> bool:
     return (not isinstance(score, bool)
             and isinstance(score, (int, float))
             and math.isfinite(float(score)))
+
+
+def _hashable_id(value) -> bool:
+    if value is None:
+        return False
+    try:
+        hash(value)
+    except Exception:
+        return False
+    return True
 
 
 def safe_rerank_outcome(reranker, query: str, candidates: list[dict], final_k: int,
@@ -66,17 +75,28 @@ def safe_rerank_outcome(reranker, query: str, candidates: list[dict], final_k: i
     if not ranked:
         return _fallback(candidates, final_k, "empty_result")
 
-    candidates_by_id = {
-        item.get("id"): item
-        for item in candidates
-        if isinstance(item, dict) and item.get("id") is not None
-    }
+    candidates_by_id = {}
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        if item_id is None:
+            continue
+        if not _hashable_id(item_id):
+            return _fallback(candidates, final_k, "invalid_candidate_id")
+        candidates_by_id[item_id] = item
+    if not candidates_by_id:
+        return _fallback(candidates, final_k, "no_valid_candidate_ids")
+
+    expected_count = min(final_k, len(candidates_by_id))
     selected = []
     selected_ids = set()
     for item in ranked:
         if not isinstance(item, dict):
             return _fallback(candidates, final_k, "malformed_candidate")
         item_id = item.get("id")
+        if not _hashable_id(item_id):
+            return _fallback(candidates, final_k, "unknown_id")
         if item_id not in candidates_by_id:
             return _fallback(candidates, final_k, "unknown_id")
         if item_id in selected_ids:
@@ -92,14 +112,19 @@ def safe_rerank_outcome(reranker, query: str, candidates: list[dict], final_k: i
         if len(selected) >= final_k:
             break
 
+    if len(selected) < expected_count:
+        return _fallback(candidates, final_k, "incomplete_result")
+
     reranked_count = len(selected)
     for item in candidates:
         if len(selected) >= final_k:
             break
         item_id = item.get("id") if isinstance(item, dict) else None
-        if item_id not in selected_ids:
-            selected.append(item)
+        if _hashable_id(item_id):
+            if item_id in selected_ids:
+                continue
             selected_ids.add(item_id)
+        selected.append(item)
 
     return {
         "items": selected,

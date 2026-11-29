@@ -26,6 +26,13 @@ from config import (
     SF_BASE_URL,
     SF_API_KEY,
     SF_EMBED_MODEL,
+    RERANK_ENABLED,
+    RERANK_CANDIDATE_K,
+    RERANK_FINAL_K,
+    RERANK_TIMEOUT_SECONDS,
+    RERANK_BASE_URL,
+    RERANK_API_KEY,
+    RERANK_MODEL,
     RETRIEVAL_MIN_SCORE,
     RETRIEVAL_TIMEOUT_SECONDS,
     VECTOR_BACKEND,
@@ -76,6 +83,31 @@ def _call_with_optional_kwargs(func, *args, **kwargs):
         return func(*args, **kwargs)
     accepted = {key: value for key, value in kwargs.items() if key in parameters}
     return func(*args, **accepted)
+
+
+def _build_runtime_reranker():
+    """Construct the configured reranker only when the runtime flag is on."""
+    from core.reranker_http import HTTPReranker
+
+    return HTTPReranker(
+        base_url=RERANK_BASE_URL,
+        api_key=RERANK_API_KEY,
+        model=RERANK_MODEL,
+    )
+
+
+def _runtime_rerank_outcome(query, candidates, final_k, cancellation, timeout_seconds):
+    """Apply the safe rerank wrapper after a lazy import."""
+    from core.reranker import safe_rerank_outcome
+
+    return safe_rerank_outcome(
+        _build_runtime_reranker(),
+        query,
+        candidates,
+        final_k,
+        cancellation=cancellation,
+        timeout_seconds=timeout_seconds,
+    )
 
 
 def _mysql_connection(timeout_seconds: float, cancellation: CancellationToken | None):
@@ -694,16 +726,60 @@ class HybridSearcher:
                       timeout_seconds: float = RETRIEVAL_TIMEOUT_SECONDS) -> str:
         """
         混合检索入口：向量 + 关键词 → 合并去重 → 格式化输出。
+
+        RERANK_ENABLED=false 时完全沿用原有 3+3 路径；开启后才扩大候选并调用
+        配置好的 reranker。reranker 不可用或输出不完整时保留原候选顺序。
         """
+        result_limit = max(vector_k, keyword_k) + 2
         try:
-            merged = self.retrieve_candidates(
-                query,
-                table,
-                vector_k=vector_k,
-                keyword_k=keyword_k,
-                cancellation=cancellation,
-                timeout_seconds=timeout_seconds,
-            )
+            if RERANK_ENABLED:
+                candidate_k = max(1, int(RERANK_CANDIDATE_K))
+                final_k = max(0, int(RERANK_FINAL_K))
+                candidates = self.retrieve_candidates(
+                    query,
+                    table,
+                    vector_k=candidate_k,
+                    keyword_k=candidate_k,
+                    cancellation=cancellation,
+                    timeout_seconds=timeout_seconds,
+                )
+                _check_cancelled(cancellation)
+                try:
+                    outcome = _runtime_rerank_outcome(
+                        query,
+                        candidates,
+                        final_k,
+                        cancellation,
+                        RERANK_TIMEOUT_SECONDS,
+                    )
+                except StreamCancelled:
+                    raise
+                except Exception as exc:
+                    LOGGER.warning(
+                        "runtime rerank unavailable; using original candidates: %s",
+                        type(exc).__name__,
+                    )
+                    outcome = {
+                        "items": candidates[:final_k],
+                        "used_reranker": False,
+                        "fallback_reason": f"exception:{type(exc).__name__}",
+                    }
+                if not outcome["used_reranker"]:
+                    LOGGER.warning(
+                        "runtime rerank fallback: %s",
+                        outcome.get("fallback_reason"),
+                    )
+                merged = outcome["items"]
+                result_limit = final_k
+            else:
+                merged = self.retrieve_candidates(
+                    query,
+                    table,
+                    vector_k=vector_k,
+                    keyword_k=keyword_k,
+                    cancellation=cancellation,
+                    timeout_seconds=timeout_seconds,
+                )
         except StreamCancelled:
             raise
         except RetrievalTimeout:
@@ -718,7 +794,7 @@ class HybridSearcher:
             return f"未找到与「{query}」相关的结果。"
 
         lines = [f"=== 混合检索结果: 「{query}」(语义{vector_k}+关键词{keyword_k}) ==="]
-        for i, r in enumerate(merged[:max(vector_k, keyword_k) + 2], 1):
+        for i, r in enumerate(merged[:result_limit], 1):
             if table == "tb_regulation":
                 lines.append(
                     f"\n【法规{i}】[{r['match_type']}匹配] {r.get('title', '')}\n"

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""HTTP reranker adapter for an OpenAI-compatible rerank endpoint."""
+"""HTTP reranker adapter for a SiliconFlow/BGE-compatible rerank endpoint."""
 
 import math
 import requests

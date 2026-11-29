@@ -116,7 +116,7 @@ def test_safe_rerank_outcome_reports_fallback_reason():
 
 
 def test_safe_rerank_reconstructs_candidate_fields_from_original():
-    result = safe_rerank(TamperedReranker(), "q", candidates(), 2)
+    result = safe_rerank(TamperedReranker(), "q", candidates(), 1)
     assert result[0]["id"] == 2
     assert result[0]["title"] == "two"
     assert result[0]["rerank_score"] == 0.9
@@ -126,3 +126,51 @@ def test_safe_rerank_rejects_non_finite_score():
     outcome = safe_rerank_outcome(NonFiniteScoreReranker(), "q", candidates(), 2)
     assert [item["id"] for item in outcome["items"]] == [1, 2]
     assert outcome["used_reranker"] is False
+
+class PartialReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [{"id": candidates[0]["id"], "rerank_score": 0.9}]
+
+
+class UnhashableCandidateIdReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [{"id": candidates[1]["id"], "rerank_score": 0.9}]
+
+
+class UnhashableResultIdReranker:
+    def rerank(self, query, candidates, final_k, cancellation=None, timeout_seconds=1.0):
+        return [{"id": ["not-hashable"], "rerank_score": 0.9}]
+
+
+def test_safe_rerank_treats_incomplete_result_as_fallback():
+    outcome = safe_rerank_outcome(PartialReranker(), "q", candidates(), 2)
+
+    assert [item["id"] for item in outcome["items"]] == [1, 2]
+    assert outcome["used_reranker"] is False
+    assert outcome["fallback_reason"] == "incomplete_result"
+    assert outcome["reranked_count"] == 0
+
+
+def test_safe_rerank_falls_back_for_unhashable_candidate_id():
+    candidate_list = [
+        {"id": ["not-hashable"], "title": "bad"},
+        {"id": 2, "title": "two"},
+    ]
+
+    outcome = safe_rerank_outcome(
+        UnhashableCandidateIdReranker(), "q", candidate_list, 1
+    )
+
+    assert [item["title"] for item in outcome["items"]] == ["bad"]
+    assert outcome["used_reranker"] is False
+    assert outcome["fallback_reason"] == "invalid_candidate_id"
+
+
+def test_safe_rerank_falls_back_for_unhashable_ranked_id():
+    outcome = safe_rerank_outcome(
+        UnhashableResultIdReranker(), "q", candidates(), 2
+    )
+
+    assert [item["id"] for item in outcome["items"]] == [1, 2]
+    assert outcome["used_reranker"] is False
+    assert outcome["fallback_reason"] == "unknown_id"
