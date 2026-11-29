@@ -135,9 +135,9 @@
 
 ## 9. 视觉评估集 v2.1 model_consensus
 
-> 状态：evidence  
-> 标签来源：`model_consensus`，不是人工 gold  
-> 标注模型：`mimo-v2.6-flash` + `glm-5.3-flash`  
+> 状态：evidence
+> 标签来源：`model_consensus`，不是人工 gold
+> 标注模型：`mimo-v2.6-flash` + `glm-5.3-flash`
 > 被评测模型：DeepSeek V4.1 Flash
 
 ### 9.1 最终数据
