@@ -22,6 +22,7 @@
 ## 面试记录
 
 - [interview/interview-progress.md](./interview/interview-progress.md) — 面试训练进度与历次模拟记录
+- [interview/2026-11-29-tech-stack-advancement-plan.md](./interview/2026-11-29-tech-stack-advancement-plan.md) — 技术栈进阶与每日面试计划
 
 ## 部署与运维
 
@@ -33,7 +34,7 @@
 ## 证据与历史
 
 - [evidence/](./evidence/) — 实验、压测和复盘证据
-- [archive/current-2026-11-29/](./archive/current-2026-11-29/) — 2026-11-29 文档清理前快照
+- [archive/current-2026-11-26/](./archive/current-2026-11-26/) — 2026-11-29 文档清理前快照
 - [archive/](./archive/) — 历史设计、计划、任务和旧规范
 - [superpowers/](./superpowers/) — 实施计划与设计过程
 

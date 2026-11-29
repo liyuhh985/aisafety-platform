@@ -27,9 +27,10 @@
 ## 独立区域
 
 - 面试进度与训练记录：`docs/interview/interview-progress.md`
+- 技术栈进阶与每日计划：`docs/interview/2026-11-29-tech-stack-advancement-plan.md`
 - 实验和压测证据：`docs/evidence/`
 - 部署与 Runbook：`docs/deployment/`
-- 旧版本快照：`docs/archive/current-2026-11-29/`
+- 旧版本快照：`docs/archive/current-2026-11-26/`
 - 历史设计和计划：`docs/archive/`、`docs/superpowers/`
 
 ## 维护约定
