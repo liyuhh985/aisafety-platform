@@ -415,6 +415,15 @@ def test_fire_equipment_fault_can_offer_task_creation():
     }) is True
 
 
+def test_missing_a_class_slot_blocks_task_creation():
+    assert assistant_graph.can_offer_task_creation({
+        "issues": [
+            {"major_code": "fire", "subcategory_code": "fire_lane_blocked"},
+        ],
+        "missing": ["fire_lane_blocked_blocker"],
+    }) is False
+
+
 def test_a_complete_issue_can_offer_task_creation():
     assert assistant_graph.can_offer_task_creation({
         "issues": [

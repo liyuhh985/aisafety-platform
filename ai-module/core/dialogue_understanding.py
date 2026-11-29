@@ -253,14 +253,10 @@ def parse_plan(raw: str) -> dict:
 
 
 def _planner_system_prompt(active_skill_codes=None) -> str:
-    active_codes = [
-        code for code in (active_skill_codes or [])
-        if code in MAJOR_LABELS
-    ]
+    # Skill 路由只决定额外加载哪些领域说明书，不裁剪分类空间。
+    # 否则前置路由一旦漏判，understand 即使识别出真实问题也没有对应小类可返回。
     schema_lines = []
     for item in HAZARD_TAXONOMY:
-        if active_codes and item["code"] not in active_codes:
-            continue
         subcategories = "、".join(
             f"{label}({code})["
             + ",".join(slot.key for slot in get_slot_schema(code))
@@ -344,9 +340,9 @@ def _planner_system_prompt(active_skill_codes=None) -> str:
         "- 不要引用或编造具体法规和案例。\n"
         "- 所有已识别小类都可以进入建任务询问，不再限制四类。\n"
         "- 用户中途新增其他隐患时，把当前仍有效的问题一起放进 issues；relationship_hint 用 add。\n"
-        "- 当前只展开已激活 Skill 的小类和槽位；如果用户明显描述的是未激活大类，\n"
-        "  可依据「全部大类索引」返回 perceived_major/selected_major_code 并令 major_mismatch=true，\n"
-        "  但不要编造未展开的小类或槽位。\n"
+        "- 上面的两级分类始终是完整分类空间；Skill 文档只提供追问和报告约束，不限制分类。\n"
+        "  如果用户明显描述的是未激活大类，仍应返回真实 major_code。\n"
+        "  所有类别和槽位必须使用上面的完整编码，不要编造。\n"
     )
 
 
@@ -436,12 +432,7 @@ def build_planner_messages(messages: list, vision_summary: str = "",
     missing / known_slots / subcategory_code 描述「当前锁定隐患还缺哪些决策级槽」，
     由调用方（图节点）从上一轮状态里算出来 —— 只有本会话已锁定小类时才有意义。
     """
-    out = [{"role": "system", "content": _planner_system_prompt(active_skill_codes)}]
-    if active_skill_codes:
-        major_index = "；".join(
-            f"{item['label']}({item['code']})" for item in HAZARD_TAXONOMY
-        )
-        out.append({"role": "system", "content": f"【全部大类索引】{major_index}"})
+    out = [{"role": "system", "content": _planner_system_prompt()}]
     selected_major_code = (selected_major_code or "").strip()
     if selected_major_code in MAJOR_LABELS:
         out.append({

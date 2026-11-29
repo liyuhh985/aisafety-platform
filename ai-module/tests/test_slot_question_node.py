@@ -358,6 +358,11 @@ def test_task_gate_invitation_is_not_the_clarification_question(monkeypatch):
     monkeypatch.setattr(ag, "_run_tool", lambda name, kw, cancellation=None: "[%s] %s" % (name, kw))
     monkeypatch.setattr(ag._report_llm, "_call_llm_stream_events",
                         lambda messages, cancellation=None: iter([("chunk", "报告正文")]))
+    # 地址属于建单前置条件；本用例只验证完整报告后的建单邀请。
+    monkeypatch.setattr(
+        "tools.hazard_submit.extract_location",
+        lambda history, latest: "三明市梅列区江滨路 1 号",
+    )
     collect_chunks(monkeypatch)
     app = ag.build_graph()
     config = {"configurable": {"thread_id": "gap2-gate"}}
@@ -376,3 +381,37 @@ def test_task_gate_invitation_is_not_the_clarification_question(monkeypatch):
     values = app.get_state(config).values
     assert values["clarification_question"] == ""
     assert payload["question"] != values["clarification_question"]
+
+
+def test_multi_hazard_questions_name_each_issue_and_its_missing_slot():
+    state = {
+        "next_action": "ask_critical_question",
+        "danger_veto": False,
+        "issues": [
+            {
+                "major_code": "fire",
+                "subcategory_code": "fire_lane_blocked",
+                "slots": {"persistence": "长期"},
+                "missing": ["blocker"],
+            },
+            {
+                "major_code": "traffic",
+                "subcategory_code": "road_occupancy",
+                "slots": {"behavior": "摆摊", "blocked": "完全堵死"},
+                "missing": ["persistence"],
+            },
+        ],
+        "missing": [
+            "fire_lane_blocked_blocker",
+            "road_occupancy_persistence",
+        ],
+    }
+
+    cmd = ag.ask_slot_question(state)
+    question = cmd.update["clarification_question"]
+
+    assert cmd.update["question_source"] == "multi_hazard"
+    assert "消防通道" in question
+    assert "占道" in question
+    assert "被什么东西占用了" in question
+    assert "长期占压还是临时停放" in question

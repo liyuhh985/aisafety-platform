@@ -7,7 +7,13 @@ allowed_tools:
   - search_cases
 routing_keywords:
   - 占道经营
+  - 占道
   - 车辆占道
+  - 摊贩
+  - 摆摊
+  - 临时摊点
+  - 人行道
+  - 三轮车
   - 盲道
   - 交通标志
   - 交通设施

@@ -72,18 +72,18 @@ def test_understand_falls_back_when_skill_body_load_fails(monkeypatch):
     assert out["dialogue_plan"]["ok"] is True
     assert "skill_bodies" not in captured
     assert captured["active_skill_codes"] == ["fire"]
-def test_skill_pruned_planner_prompt_excludes_inactive_subcategories():
+def test_skill_router_does_not_prune_planner_taxonomy():
     from core.dialogue_understanding import _planner_system_prompt
     pruned = _planner_system_prompt(active_skill_codes=["fire", "utility"])
     full = _planner_system_prompt()
     assert "fire_equipment_fault" in pruned
     assert "gas_leak" in pruned
-    assert "elevator_trapped" not in pruned
-    assert "elevator_special" not in pruned
-    assert len(pruned) < len(full)
+    assert "elevator_trapped" in pruned
+    assert "elevator_special" in pruned
+    assert pruned == full
 
 
-def test_build_planner_messages_adds_compact_all_major_index():
+def test_build_planner_messages_keeps_full_taxonomy_and_skill_body():
     built = build_planner_messages(
         [HumanMessage(content="消防通道被占，旁边配电箱冒火花")],
         skill_bodies={"fire": "FIRE BODY", "utility": "UTILITY BODY"},
@@ -91,4 +91,5 @@ def test_build_planner_messages_adds_compact_all_major_index():
     )
     combined = "\n".join(item["content"] for item in built)
     assert "elevator_special" in combined
-    assert "elevator_trapped" not in combined
+    assert "elevator_trapped" in combined
+    assert "FIRE BODY" in combined

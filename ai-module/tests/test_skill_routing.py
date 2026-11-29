@@ -123,3 +123,67 @@ def test_router_llm_failure_degrades_to_no_skill():
         route_llm=broken_llm,
     )
     assert result == {"active_skills": [], "source": "fallback", "confidence": 0.0}
+
+def test_mixed_fire_and_road_occupancy_activate_both_skills():
+    from pathlib import Path
+    from core.skill_registry import SkillRegistry
+
+    registry = SkillRegistry(
+        Path(__file__).parents[1] / "skills",
+        valid_tool_names={"search_regulation", "search_cases"},
+    )
+    registry.scan_metadata()
+    text = (
+        "小区门口消防通道被纸箱和废旧家具长期完全堵塞，"
+        "同一位置有三轮车摊贩长期占用约半条人行道经营，影响居民通行"
+    )
+
+    result = route_by_keywords(text, registry.metadata_catalog())
+
+    assert result["active_skills"] == ["fire", "traffic"]
+    assert result["source"] == "keyword"
+
+
+def test_model_router_precedes_keyword_when_no_frontend_or_lock():
+    calls = []
+
+    def route_llm(text, catalog):
+        calls.append(text)
+        return {"active_skills": ["municipal"], "confidence": 0.93}
+
+    result = route_skills(
+        "消防通道旁边还有施工围挡", CATALOG,
+        selected_major_codes=[], locked_majors=[], vision_categories=[],
+        route_llm=route_llm,
+    )
+
+    assert calls == ["消防通道旁边还有施工围挡"]
+    assert result == {"active_skills": ["municipal"], "source": "llm", "confidence": 0.93}
+
+
+def test_keyword_is_fallback_when_model_router_is_low_confidence():
+    result = route_skills(
+        "消防通道被占", CATALOG,
+        selected_major_codes=[], locked_majors=[], vision_categories=[],
+        route_llm=lambda text, catalog: {"active_skills": ["utility"], "confidence": 0.2},
+    )
+
+    assert result == {"active_skills": ["fire"], "source": "keyword", "confidence": 0.9}
+
+
+
+def test_negative_text_never_calls_model_router():
+    calls = []
+
+    def route_llm(text, catalog):
+        calls.append(text)
+        return {"active_skills": ["fire"], "confidence": 0.99}
+
+    result = route_skills(
+        "消防员招聘条件是什么", CATALOG,
+        selected_major_codes=[], locked_majors=[], vision_categories=[],
+        route_llm=route_llm,
+    )
+
+    assert calls == []
+    assert result == {"active_skills": [], "source": "negative", "confidence": 0.0}

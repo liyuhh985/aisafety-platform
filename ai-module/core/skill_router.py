@@ -95,11 +95,11 @@ def route_skills(text, metadata_catalog, selected_major_codes=None,
     if vision:
         return {"active_skills": vision, "source": "vision", "confidence": 0.9}
 
-    keyword = route_by_keywords(text, metadata_catalog, max_skills=max_skills)
-    if keyword["active_skills"]:
-        return keyword
-    if keyword.get("source") == "negative":
-        return keyword
+    if _is_negative(text):
+        return {"active_skills": [], "source": "negative", "confidence": 0.0}
+
+    # 自动判断模式下，模型负责决定“加载哪些 Skill”；关键词只做兜底。
+    # 这个结果不写 issues、不锁大类，最终分类仍由 understand 独立完成。
     if route_llm:
         try:
             llm = route_llm(text, metadata_catalog) or {}
@@ -109,14 +109,20 @@ def route_skills(text, metadata_catalog, selected_major_codes=None,
         skills = canonical(llm.get("active_skills") if isinstance(llm, dict) else [])
         if skills and confidence >= LLM_CONFIDENCE_THRESHOLD:
             return {"active_skills": skills, "source": "llm", "confidence": confidence}
+
+    keyword = route_by_keywords(text, metadata_catalog, max_skills=max_skills)
+    if keyword["active_skills"]:
+        return keyword
+    if keyword.get("source") == "negative":
+        return keyword
     return {"active_skills": [], "source": "fallback", "confidence": 0.0}
 
 
 def route_llm_with_agent(text, metadata_catalog):
     prompt = (
-        "只判断用户文本属于哪些城市安全隐患大类。"
+        "只判断为了处理用户问题需要加载哪些城市安全隐患 Skill 大类。"
         "只返回 JSON：{\"active_skills\": [...], \"confidence\": 0.0}。"
-        "最多三个 category，不允许自造。\n"
+        "返回 1~3 个 category，不允许自造；这里只用于加载 Skill，不负责最终隐患分类。\n"
         f"metadata={metadata_catalog}\n用户文本={text}"
     )
     try:
