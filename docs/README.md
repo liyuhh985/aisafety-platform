@@ -1,39 +1,45 @@
 # 文档入口
 
 > 状态：current
-> 最后核对：2026-10-14
+> 最后核对：2026-11-29
+> 最高规则：当前代码 > `docs/current` > `docs/evidence` > `docs/archive`。
 
-**读文档先看这里。最高规则：当前代码 > current 文档 > 历史设计/计划。**
+## 当前真相层
 
-## 当前真相层（唯一可照着实现的文档）
+- [current/README.md](./current/README.md) — 现行文档索引
+- [current/project-overview.md](./current/project-overview.md) — 项目定位、技术栈、运行时架构、边界
+- [current/agent-orchestration.md](./current/agent-orchestration.md) — LangGraph、状态、Skill、证据校验
+- [current/reliability-and-consistency.md](./current/reliability-and-consistency.md) — 三类 Outbox、MQ、幂等、对账
+- [current/api-streaming-and-frontend.md](./current/api-streaming-and-frontend.md) — API、SSE、interrupt、轮询
+- [current/security-files-lifecycle.md](./current/security-files-lifecycle.md) — 认证、权限、状态机、文件、缓存
+- [current/evaluation-observability-testing.md](./current/evaluation-observability-testing.md) — 评估、指标、测试、容量
+- [current/interview-fact-card.md](./current/interview-fact-card.md) — 面试事实卡与禁止表述
 
-- [current/README.md](./current/README.md) — 索引
-- [current/project-overview.md](./current/project-overview.md) — 项目总览
-- [current/architecture.md](./current/architecture.md) — 总体架构
-- [current/ai-assistant-sse-contract.md](./current/ai-assistant-sse-contract.md) — AI 助手 SSE 契约
-- [current/ai-hazard-create-mq.md](./current/ai-hazard-create-mq.md) — AI 建任务 MQ 契约
-- [current/ai-hazard-create-observability.md](./current/ai-hazard-create-observability.md) — MQ 可观测性
-- [current/hazard-lifecycle.md](./current/hazard-lifecycle.md) — 隐患生命周期
-- [current/agent-orchestration.md](./current/agent-orchestration.md) — Agent 编排
-- [current/hazard-multi-category-frontend-patch.md](./current/hazard-multi-category-frontend-patch.md) — 工单多类别展示与地图底图修复（前端补丁）
-- [current/ai-multi-hazard-frontend-patch.md](./current/ai-multi-hazard-frontend-patch.md) — 助手多隐患会话大类锁定（前端补丁）
-- [current/ai-hazard-create-mq-frontend-patch.md](./current/ai-hazard-create-mq-frontend-patch.md) — 建单 MQ 状态轮询（前端补丁）
+## 前端补丁
 
-## 部署
+- [current/patches/](./current/patches/) — 工单多类别、助手大类锁定、建单轮询补丁
 
-- [deployment/safety-platform-deployment.md](./deployment/safety-platform-deployment.md) — 主入口
-- [deployment/AI_DEPLOYMENT_INDEX.md](./deployment/AI_DEPLOYMENT_INDEX.md) — AI 部署附录
-- [milvus-remote-runbook.md](./milvus-remote-runbook.md) — Milvus 运维附录
-- [deployment/yydp-deployment.md](./deployment/yydp-deployment.md) — 另一项目 yydp
+## 面试记录
 
-## 历史与证据（只追溯，不作为当前方案）
+- [interview/interview-progress.md](./interview/interview-progress.md) — 面试训练进度与历次模拟记录
 
-- `archive/plans/`、`archive/specs/`、`archive/tasks/`、`archive/misc/` — 历史文档（顶部都有状态头）
-- `evidence/` — 实验、压测、复盘、面试素材
+## 部署与运维
+
+- [deployment/safety-platform-deployment.md](./deployment/safety-platform-deployment.md)
+- [deployment/AI_DEPLOYMENT_INDEX.md](./deployment/AI_DEPLOYMENT_INDEX.md)
+- [milvus-remote-runbook.md](./milvus-remote-runbook.md)
+- [deployment/yydp-deployment.md](./deployment/yydp-deployment.md)
+
+## 证据与历史
+
+- [evidence/](./evidence/) — 实验、压测和复盘证据
+- [archive/current-2026-11-29/](./archive/current-2026-11-29/) — 2026-11-29 文档清理前快照
+- [archive/](./archive/) — 历史设计、计划、任务和旧规范
+- [superpowers/](./superpowers/) — 实施计划与设计过程
 
 ## 约定
 
-- 现行文档头：`> 状态：current` / `> 最后核对：YYYY-MM-DD`。
-- 归档文档头：`implemented` / `historical` / `superseded`（含替代文档指向）。
-- 证据文档头：`evidence`。
-- 旧文档与代码冲突时，一律以代码为准。
+- `current`：可照着实现的现行事实。
+- `evidence`：只证明实验结果或压测结果，不自动变成生产结论。
+- `archive`：追溯历史和设计过程，不作为当前实现依据。
+- 归档文档如与代码冲突，以代码为准。

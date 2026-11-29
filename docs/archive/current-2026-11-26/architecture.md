@@ -1,6 +1,9 @@
 # 总体架构（当前真相）
 
-> 状态：current
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
+> 状态：historical
 > 最后核对：2026-10-11
 > 事实来源：当前代码 + 线上部署形态（`docs/deployment/safety-platform-deployment.md`）。
 
@@ -140,4 +143,3 @@ db/load_hazard_create_mq.py  建单 MQ 压测脚本（运维用）
 ## 9. 敏感约定
 
 `.env`、`application-local.yml`、真实密码/密钥/Token 一律不入库、不入文档、不入聊天。
-

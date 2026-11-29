@@ -1,6 +1,9 @@
 # 模型配置
 
-> 状态：current
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
+> 状态：historical
 > 最后核对：2026-11-24
 > 事实来源：`ai-module/config.py`、`ai-module/core/agent.py`、`ai-module/mimo_client.py` 和部署 `.env`
 

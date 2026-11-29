@@ -1,7 +1,7 @@
 # 面试准备计划（2026-10-11 → 投递）
 
 > 状态：current
-> 最后核对：2026-10-25（**第五轮基线：软考结束，进入全力主线**）
+> 最后核对：2026-11-06（**最新面试进度见 `docs/interview/interview-progress.md`**）
 > 目标：**11/01 开始投递**。
 > 每日预算：4–5 小时主线 + 30–60 分钟四级单词。
 
@@ -80,7 +80,7 @@
 
 **回炉动作（1.5–2h，闭卷优先）**
 1. 60 min：不看文档，画一张 A4 系统地图（组件拓扑 + 三条链路 + 关键数字）。
-2. 30 min：对照 `docs/current/architecture.md` / `project-overview.md` 补漏。
+2. 30 min：对照 `docs/current/project-overview.md` / `project-overview.md` 补漏。
 3. 30 min：口述层② 建单闭环（`task_accepted → SUCCESS`），这是最高频考点。
 
 **门槛判断**：A4 图能覆盖 ≥70%（拓扑、三条链路、三铁律、关键数字），直接进层④；
@@ -111,3 +111,9 @@ streamExecutor 8+32 / listener 4–8、prefetch 16 / Relay 2s·50 / Reconciler 3
 | 层① 整体地图 | 10/11 | — | — |
 | 层② 建单闭环 | 10/12 | Q1 方向对 / Q2 偏题 / Q3 机制错 / Q4 好 | ✅ 标准版已收口 |
 | 层③ LangGraph 编排 | 10/13 | 节点路径 60 / 四条原则 30 / 两级分类 70 / 槽位 50 = **68** | 🔄 10/25 先纠正 3 处旧口径 |
+
+## 8. 最新面试进度
+
+最新得分、短板、下次模拟安排和简历状态统一记录在：
+
+- [interview-progress.md](../../current/interview-progress.md)

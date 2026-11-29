@@ -1,6 +1,9 @@
 # AI 建任务：MQ + Outbox 契约（当前真相）
 
-> 状态：current
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
+> 状态：historical
 > 最后核对：2026-11-01
 > 事实来源：当前代码（`ai-module/tools/hazard_create_queue.py`、`ai-module/hazard_create_worker.py`、`ai-module/server.py`、`safety-web/.../RabbitConfig.java`、`HazardCreateConsumer.java`、`HazardCreateResultPublisher.java`、`HazardServiceImpl.createAi`）+ 线上运行形态（队列 `hazard.create` / `hazard.create.result.q` / `hazard.create.dlq` 存在，worker 进程在跑）。
 > 关联：`docs/current/ai-assistant-sse-contract.md`、`docs/current/hazard-lifecycle.md`、`docs/deployment/safety-platform-deployment.md`
