@@ -87,3 +87,53 @@ class RetrievalContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BM25FailSearcher(FakeSearcher):
+    def __init__(self, vector_results=None):
+        super().__init__(vector_results=vector_results)
+
+    def keyword_search(self, keyword, table, limit=3):
+        raise RuntimeError("bm25 unavailable")
+
+
+def test_keyword_search_delegates_to_bm25_without_sql(monkeypatch):
+    from tools import hybrid_search as module
+
+    captured = {}
+
+    def fake_bm25(keyword, table, limit=3, cancellation=None, timeout_seconds=10):
+        captured.update({
+            "keyword": keyword,
+            "table": table,
+            "limit": limit,
+            "timeout": timeout_seconds,
+        })
+        return [{"id": 1, "title": "bm25 result", "match_score": 1.5}]
+
+    monkeypatch.setattr(module, "bm25_search", fake_bm25)
+    monkeypatch.setattr(module, "_mysql_connection", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("keyword_search must not execute SQL LIKE")
+    ))
+
+    result = HybridSearcher.keyword_search("消防通道", "tb_hazard_case", limit=2)
+
+    assert result[0]["title"] == "bm25 result"
+    assert captured == {
+        "keyword": "消防通道",
+        "table": "tb_hazard_case",
+        "limit": 2,
+        "timeout": module.RETRIEVAL_TIMEOUT_SECONDS,
+    }
+
+
+def test_hybrid_search_degrades_to_vector_when_bm25_fails():
+    searcher = BM25FailSearcher(vector_results=[
+        {"id": 8, "title": "语义案例", "description": "仍然可用"},
+    ])
+
+    result = searcher.hybrid_search("临时用电", "tb_hazard_case", vector_k=1, keyword_k=1)
+
+    assert "语义案例" in result
+    assert "【结果1】" in result
+    assert "BM25" not in result

@@ -89,6 +89,11 @@ MILVUS_TIMEOUT_SECONDS = float(os.getenv("MILVUS_TIMEOUT_SECONDS", "5"))
 MILVUS_FALLBACK_TO_MYSQL = _env_bool("MILVUS_FALLBACK_TO_MYSQL", "true")
 RETRIEVAL_TIMEOUT_SECONDS = float(os.getenv("RETRIEVAL_TIMEOUT_SECONDS", "10"))
 
+# 关键词 BM25 索引缓存时间；写入后可调用 invalidate_bm25_index 主动刷新。
+BM25_INDEX_TTL_SECONDS = float(os.getenv('BM25_INDEX_TTL_SECONDS', '60'))
+BM25_MIN_MATCH_RATIO = float(os.getenv('BM25_MIN_MATCH_RATIO', '0.4'))
+BM25_CATEGORY_BONUS = float(os.getenv('BM25_CATEGORY_BONUS', '2.0'))
+
 # 向量检索最低置信度（COSINE 相似度，越大越像）。低于它的命中视为不相关，直接不返回。
 # 依据 2026-09-27 实测（74 条查询，案例库 + 法规库各跑一遍）：
 #   案例库  负样本 top1 最高 0.4687 | 正样本 top1 最低 0.5422
