@@ -12,12 +12,14 @@ import logging
 import signal
 import threading
 
+from core.trace import install_trace_logging
 from tools.hazard_create_queue import (MetricsReporter, RelayWorker, RequestReconciler, ResultConsumer, RequestRetentionWorker)
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+install_trace_logging()
 LOGGER = logging.getLogger("safety.ai.hazard_worker")
 
 
