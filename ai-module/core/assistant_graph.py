@@ -2541,6 +2541,24 @@ def _skill_report_rules(state: AssistantState) -> str:
     return "\n\n".join(parts)
 
 
+_REPORT_META_RE = re.compile(
+    r"上一轮(?:已)?建议[^。\n]*(?:。|；)?|"
+    r"结论不再重复[。；]?|"
+    r"(?:长期占用|该事实|这一事实)[^。\n]{0,16}增量如下[：:]?"
+)
+
+
+def _strip_report_meta(text: str) -> str:
+    """删除报告中的过程性旁白，只保留当前事实、判断和建议。"""
+    original = text or ""
+    if not _REPORT_META_RE.search(original):
+        return original
+    cleaned = _REPORT_META_RE.sub("", original)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def report(state: AssistantState, config=None) -> dict:
     messages = list(state.get("messages", []))
     ask_create = can_offer_task_creation(state)
@@ -2559,6 +2577,11 @@ def report(state: AssistantState, config=None) -> dict:
                            issue_count=len(_report_issues(state))))
     if skill_report_rules:
         ctx += "\n\n【Skill 报告约束】\n" + skill_report_rules
+    ctx += (
+        "\n\n【报告表达约束】直接输出当前现场事实、分析、法规和责任建议。不要写"
+        "『上一轮已建议』『结论不再重复』『带来的增量如下』这类过程性旁白，"
+        "也不要复述上一轮结论；新增事实直接并入当前报告。"
+    )
     # 把 langchain 消息转成 dict，供 _call_llm_stream_events 的 payload 序列化
     dict_msgs = []
     _ROLE_MAP = {"system": "system", "human": "user", "ai": "assistant", "tool": "tool"}
@@ -2575,7 +2598,7 @@ def report(state: AssistantState, config=None) -> dict:
         # 必须在流上按句计数（question_limiter），不能像普通报告那样整篇放行。
         _emit_chunk(prefix)
         pieces = []
-        for piece in guard_stream(tokens, strip_headings=True, questions=question_limiter(1)):
+        for piece in guard_stream(tokens, strip_headings=True, questions=question_limiter(1), strip_meta=True):
             pieces.append(piece)
             _emit_chunk(piece)
         body = prefix + "".join(pieces)
@@ -2591,6 +2614,7 @@ def report(state: AssistantState, config=None) -> dict:
             state, body, dict_msgs, preliminary=True,
             cancellation=_cancel_token(config),
         )
+        body = _strip_report_meta(body)
         _warn_empty_talk(state, body)
         _warn_redundancy(state, body)
         coverage = preliminary_coverage(body)
@@ -2609,7 +2633,7 @@ def report(state: AssistantState, config=None) -> dict:
     if prefix:
         buf.append(prefix)
         _emit_chunk(prefix)
-    for piece in guard_stream(tokens, strip_headings=False, questions=QUESTION_DROP_LIKE):
+    for piece in guard_stream(tokens, strip_headings=False, questions=QUESTION_DROP_LIKE, strip_meta=True):
         buf.append(piece)
         _emit_chunk(piece)
     body = "".join(buf)
@@ -2617,6 +2641,7 @@ def report(state: AssistantState, config=None) -> dict:
         state, body, dict_msgs, preliminary=False,
         cancellation=_cancel_token(config),
     )
+    body = _strip_report_meta(body)
     _warn_empty_talk(state, body)
     _warn_redundancy(state, body)
     return _finish_task_draft(
@@ -2760,14 +2785,37 @@ def task_gate(state: AssistantState) -> Command:
             "request_id": request_id,
             "draft": draft,
         })
-        return Command(
-            goto="submit_task",
-            update={
-                "address_text": str(answer or "").strip(),
-                "task_offered": True,
-                "request_id": request_id or new_request_id(),
-            },
-        )
+        update = {
+            "task_offered": True,
+            "request_id": request_id or new_request_id(),
+        }
+        if isinstance(answer, dict) and str(answer.get("decision") or "") == "decline":
+            return Command(goto="close_task", update=update)
+        if isinstance(answer, str) and classify_task_reply(answer) == "decline":
+            return Command(goto="close_task", update=update)
+        if isinstance(answer, dict):
+            answer_draft = answer.get("draft") if isinstance(answer.get("draft"), dict) else {}
+            address = str(answer.get("address") or answer_draft.get("address") or "").strip()
+            longitude = answer.get("longitude")
+            latitude = answer.get("latitude")
+            if longitude is None:
+                longitude = answer_draft.get("longitude")
+            if latitude is None:
+                latitude = answer_draft.get("latitude")
+            if address:
+                update["address_text"] = address[:200]
+            has_coords = (
+                isinstance(longitude, (int, float))
+                and not isinstance(longitude, bool)
+                and isinstance(latitude, (int, float))
+                and not isinstance(latitude, bool)
+            )
+            if has_coords:
+                update["picked_longitude"] = float(longitude)
+                update["picked_latitude"] = float(latitude)
+        else:
+            update["address_text"] = str(answer or "").strip()
+        return Command(goto="submit_task", update=update)
     answer = interrupt({
         "type": "confirm_create_task",
         "question": task_invitation_question(state),
@@ -2823,7 +2871,17 @@ def task_gate(state: AssistantState) -> Command:
             # 最终地址仍为空（预抽取为空且用户没改）-> 回到地址追问（既有恢复路径）
             final_address = address if cleaned_draft is not None else (
                 address or str(state.get("address_text") or "").strip())
-            if not final_address:
+            final_longitude = longitude if cleaned_draft is None else (
+                longitude if longitude is not None else cleaned_draft.get("longitude"))
+            final_latitude = latitude if cleaned_draft is None else (
+                latitude if latitude is not None else cleaned_draft.get("latitude"))
+            has_final_coords = (
+                isinstance(final_longitude, (int, float))
+                and not isinstance(final_longitude, bool)
+                and isinstance(final_latitude, (int, float))
+                and not isinstance(final_latitude, bool)
+            )
+            if not final_address and not has_final_coords:
                 return Command(
                     goto="task_gate",
                     update={
@@ -2942,20 +3000,19 @@ def after_report(state: AssistantState) -> dict:
         return update
     from tools.hazard_submit import extract_location
 
+    # 地址预抽取只能看用户原话。助手报告里的法规标题/正文可能包含"城市道路"
+    # 等类似地址的片段，混入历史会导致确认卡地址被错误预填。
     history = [
-        {
-            "role": "assistant" if isinstance(m, AIMessage) else "user",
-            "content": getattr(m, "content", ""),
-        }
+        {"role": "user", "content": getattr(m, "content", "")}
         for m in (state.get("messages") or [])
-        if isinstance(m, (AIMessage, HumanMessage))
+        if isinstance(m, HumanMessage)
     ]
-    latest = ""
-    for item in reversed(history):
-        if item["role"] == "user":
-            latest = item["content"]
-            break
-    update["address_text"] = extract_location(history, latest)
+    latest = history[-1]["content"] if history else ""
+    address = extract_location(history, latest)
+    update["address_text"] = address
+    if not address:
+        # 没有用户地址时先进入地址追问，不展示一个地址为空的确认卡。
+        update["task_phase"] = "address"
     return update
 
 
@@ -3181,7 +3238,8 @@ async def run_stream_events(message: str, history: list[dict], slots: dict,
             if tuple(snapshot.next or ()) == ("task_gate",):
                 phase = snapshot.values.get("task_phase") or "confirm"
                 if phase == "address":
-                    resume_value = message
+                    # 地址选择器可以回传结构化坐标；纯文本输入仍兼容。
+                    resume_value = parse_interrupt_reply(interrupt_reply) or message
                 else:
                     # 前端可选的 interrupt_reply（JSON 字符串）优先；坏 JSON 或
                     # 缺失时回落老路径，行为与改造前完全一致。

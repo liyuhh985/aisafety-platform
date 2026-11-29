@@ -17,6 +17,9 @@ const vueFiles = walk(srcDir)
   .filter((file) => file.endsWith('.vue'))
   .filter((file) => fs.readFileSync(file, 'utf8').includes('hazardTaxonomy'))
 
+const addressPicker = path.resolve(srcDir, 'components/AddressPicker.vue')
+if (!vueFiles.includes(addressPicker)) vueFiles.push(addressPicker)
+
 if (vueFiles.length === 0) {
   throw new Error('no Vue consumers of hazardTaxonomy.js found')
 }

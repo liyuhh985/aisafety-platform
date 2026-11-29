@@ -126,3 +126,6 @@ ai-module/eval/vision/v3/candidates_raw/
 ai-module/eval/vision/v3/frozen_images/
 ai-module/eval/vision/v3/images/
 ai-module/eval/vision/v3/previews/
+
+# local experimental scratch
+tmp/

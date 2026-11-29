@@ -562,6 +562,13 @@ def hazard_create_status(request_id: str, user_id: int = Query(...)):
     return body
 
 
+@app.get("/api/ai/address/search")
+def address_search(keyword: str = Query(...), limit: int = Query(default=8, ge=1, le=20)):
+    """服务端地址搜索；Web Key 只留在 Python 进程，不进入浏览器。"""
+    from tools.amap_geo import search_places
+    return {"items": search_places(keyword, limit=limit)}
+
+
 @app.get("/api/ai/health")
 def health():
     return {
@@ -637,5 +644,3 @@ def _save_upload(file: UploadFile) -> str:
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host=AI_BIND_HOST, port=AI_BIND_PORT)
-
-

@@ -375,7 +375,22 @@ public class AiService {
         return emitter;
     }
 
-/** 代理 Python 的 AI 建单状态查询；404 返回 null。 */
+/** 代理服务端高德地址搜索，避免浏览器 JS Key 受限时地址搜索失效。 */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> searchAddresses(String keyword) {
+        URI url = UriComponentsBuilder
+                .fromHttpUrl(aiBase + "/address/search")
+                .queryParam("keyword", keyword)
+                .build()
+                .encode()
+                .toUri();
+        HttpHeaders headers = internalHeaders(null);
+        ResponseEntity<Map> response = rest.exchange(
+                url, HttpMethod.GET, new HttpEntity<Void>(null, headers), Map.class);
+        return response.getBody();
+    }
+
+/* 代理 Python 的 AI 建单状态查询；404 返回 null。 */
     @SuppressWarnings("unchecked")
     public Map<String, Object> hazardCreateStatus(String requestId, Long userId) {
         try {

@@ -62,6 +62,21 @@ class AiServiceInternalTokenTest {
     }
 
     @Test
+    void addressSearchUsesInternalToken() {
+        RestTemplate rest = new RestTemplate();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(rest).build();
+        AiService service = new AiService(rest, BASE, TOKEN);
+        server.expect(requestTo(BASE + "/address/search?keyword=Sanming"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("X-Internal-Token", TOKEN))
+                .andRespond(withSuccess("{\"items\":[]}", MediaType.APPLICATION_JSON));
+
+        service.searchAddresses("Sanming");
+
+        server.verify();
+    }
+
+    @Test
     void hazardCreateStatusUsesCurrentUserAndInternalToken() {
         RestTemplate rest = new RestTemplate();
         MockRestServiceServer server = MockRestServiceServer.bindTo(rest).build();

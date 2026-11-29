@@ -46,7 +46,7 @@ server.py               FastAPI 入口（全部 /api/ai/* 路由）
 hazard_create_worker.py 建单 MQ worker 独立进程（Relay + ResultConsumer + RequestReconciler + MetricsReporter + RequestRetentionWorker）
 config.py / db_config.py
 core/                   编排与策略（assistant_graph, dialogue_*, scope_policy, uncertainty...）
-tools/                  外部能力（hybrid_search, milvus_store, amap_geo, hazard_submit, hazard_create_queue, java_client, knowledge_sync）
+tools/                  外部能力（hybrid_search, bm25_search, milvus_store, amap_geo, hazard_submit, hazard_create_queue, java_client, knowledge_sync）
 tests/                  pytest
 eval/                   检索/分类/报告评测（eval_queries, eval_metrics, eval_retrieval, ...）
 db/schema/              建表与迁移（migrate*.py / *.sql）
@@ -125,7 +125,8 @@ db/load_hazard_create_mq.py  建单 MQ 压测脚本（运维用）
 
 以下内容与 MQ 契约无关，当前暂存于 `docs/current/ai-hazard-create-mq.md` 的附录，后续拆分到独立文档：
 
-- **Python MySQL 连接池**：`tools/db_pool.py`（默认池 + 检索池），使用方 `hazard_create_queue` / `core/memory` / `hybrid_search`。
+- **Python MySQL 连接池**：`tools/db_pool.py`（默认池 + 检索池），使用方 `hazard_create_queue` / `core/memory` / `hybrid_search` / `bm25_search` 索引构建。
+- **关键词检索**：`tools/bm25_search.py` 使用 jieba + BM25Plus，进程内缓存三张检索表，服务启动后台预热。
 - **LLM 调用链**：主端点重试 → 同供应商备用模型 → 跨供应商降级（DeepSeek）。
 - **并发闸门**：Java `streamExecutor` 8+32（超限 429）；Python 图执行在线程池中运行，并按 `userId:sessionId` 做单飞锁（重复 turn 409）。
 
@@ -139,5 +140,3 @@ db/load_hazard_create_mq.py  建单 MQ 压测脚本（运维用）
 ## 9. 敏感约定
 
 `.env`、`application-local.yml`、真实密码/密钥/Token 一律不入库、不入文档、不入聊天。
-
-

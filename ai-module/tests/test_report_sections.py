@@ -195,3 +195,17 @@ def test_understand_records_unverified_slots(monkeypatch):
     assert out["issues"][0]["unverified"] == ["blocker=施工围挡"]
     assert out["uncertainty_level"] == "cautious"
     assert out["locked_subcategory"] == "fire_lane_blocked"
+
+
+def test_report_strips_previous_turn_meta_commentary():
+    body = (
+        "上一轮已建议联系物业清理并视情况上报，结论不再重复。"
+        "长期占用这一事实带来的增量如下：现场新增了废旧家具堆积。\n\n"
+        "### 现场事实\n\n消防通道被废旧家具完全堵塞。"
+    )
+    cleaned = ag._strip_report_meta(body)
+    assert "上一轮已建议" not in cleaned
+    assert "结论不再重复" not in cleaned
+    assert "增量如下" not in cleaned
+    assert "### 现场事实" in cleaned
+    assert "现场新增了废旧家具堆积" in cleaned

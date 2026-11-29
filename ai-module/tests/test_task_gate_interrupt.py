@@ -590,3 +590,154 @@ def test_task_gate_interrupt_redacts_evidence_fields():
     assert "evidence" not in issue
     assert "slot_evidence" not in issue
     assert issue["slots"] == {"blocker": "杂物"}
+def test_after_report_extracts_address_only_from_user_messages(monkeypatch):
+    import core.assistant_graph as ag
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    captured = {}
+
+    def fake_extract(history, latest):
+        captured["history"] = history
+        captured["latest"] = latest
+        return ""
+
+    monkeypatch.setattr("tools.hazard_submit.extract_location", fake_extract)
+    ag.after_report({
+        "report_mode": "full",
+        "issues": [{"subcategory_code": "fire_lane_blocked"}],
+        "missing": [],
+        "address_text": "",
+        "messages": [
+            HumanMessage(content="小区门口有消防通道被纸箱堵住"),
+            AIMessage(content="《城市道路管理条例》禁止擅自占用城市道路。"),
+        ],
+    })
+    assert [item["role"] for item in captured["history"]] == ["user"]
+    assert captured["latest"] == "小区门口有消防通道被纸箱堵住"
+
+def test_address_phase_accepts_structured_map_selection(monkeypatch):
+    captured = {}
+
+    def fake_submit(user_id, history, latest, *, address_hint="", coords=None,
+                    session_id="", request_id="", draft=None):
+        captured["address_hint"] = address_hint
+        captured["coords"] = coords
+        return {"action": "accepted", "requestId": "req-map"}
+
+    monkeypatch.setattr("tools.hazard_submit.submit_from_history", fake_submit)
+    app = _gate_submit_graph()
+    config = {"configurable": {"thread_id": "gate-address-structured"}}
+    list(app.stream({"task_phase": "address", "request_id": "req-map"}, config))
+    list(app.stream(Command(resume={
+        "address": "三明市梅列区东新四路 1 号",
+        "longitude": 117.63,
+        "latitude": 26.26,
+    }), config))
+    assert captured["address_hint"] == "三明市梅列区东新四路 1 号"
+    assert captured["coords"] == (117.63, 26.26)
+
+
+def test_confirm_with_coordinates_only_does_not_require_address(monkeypatch):
+    captured = {}
+
+    def fake_submit(user_id, history, latest, *, address_hint="", coords=None,
+                    session_id="", request_id="", draft=None):
+        captured["address_hint"] = address_hint
+        captured["coords"] = coords
+        return {"action": "accepted", "requestId": "req-coords-only"}
+
+    monkeypatch.setattr("tools.hazard_submit.submit_from_history", fake_submit)
+    app = _gate_submit_graph()
+    config = {"configurable": {"thread_id": "gate-coords-only"}}
+    list(app.stream({"task_phase": "confirm", "address_text": "", "request_id": "req-coords-only"}, config))
+    list(app.stream(Command(resume={
+        "decision": "confirm",
+        "longitude": 117.63,
+        "latitude": 26.26,
+    }), config))
+    assert captured["address_hint"] == ""
+    assert captured["coords"] == (117.63, 26.26)
+
+def test_after_report_without_user_address_enters_address_phase(monkeypatch):
+    import core.assistant_graph as ag
+    from langchain_core.messages import HumanMessage
+
+    monkeypatch.setattr("tools.hazard_submit.extract_location", lambda *args: "")
+    monkeypatch.setattr(ag, "new_request_id", lambda: "req-no-address")
+    update = ag.after_report({
+        "report_mode": "full",
+        "issues": [{"subcategory_code": "fire_lane_blocked"}],
+        "missing": [],
+        "address_text": "",
+        "messages": [HumanMessage(content="小区门口有消防通道被纸箱堵住")],
+    })
+    assert update["address_text"] == ""
+    assert update["task_phase"] == "address"
+    assert update["request_id"] == "req-no-address"
+
+def test_address_phase_decline_closes_without_submitting(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "tools.hazard_submit.submit_from_history",
+        lambda *args, **kwargs: calls.append(1) or {"action": "accepted", "requestId": "req-should-not"},
+    )
+    app = _gate_submit_graph()
+    config = {"configurable": {"thread_id": "gate-address-decline"}}
+    list(app.stream({"task_phase": "address", "request_id": "req-decline"}, config))
+    list(app.stream(Command(resume={"decision": "decline"}), config))
+    assert calls == []
+    assert app.get_state(config).next == ()
+
+def test_address_phase_accepts_structured_interrupt_reply_from_bridge(monkeypatch):
+    import asyncio
+    import json
+
+    import core.assistant_graph as ag
+
+    captured = {}
+
+    def fake_submit(user_id, history, latest, *, address_hint="", coords=None,
+                    session_id="", request_id="", draft=None):
+        captured["address_hint"] = address_hint
+        captured["coords"] = coords
+        return {"action": "accepted", "requestId": "req-bridge-map"}
+
+    _patch_bridge(monkeypatch, ag, fake_submit)
+    monkeypatch.setattr("tools.hazard_submit.extract_location", lambda *args: "")
+    first = asyncio.run(_bridge_turn(ag, "长期摆摊占着盲道，完全堵死", "bridge-map"))
+    assert any(kind == "interrupt" and text.get("type") == "ask_address" for kind, text in first)
+
+    reply = json.dumps({
+        "decision": "confirm",
+        "address": "三明市梅列区东新四路 1 号",
+        "longitude": 117.63,
+        "latitude": 26.26,
+    })
+    asyncio.run(_bridge_turn(ag, "", "bridge-map", interrupt_reply=reply))
+    assert captured["address_hint"] == "三明市梅列区东新四路 1 号"
+    assert captured["coords"] == (117.63, 26.26)
+
+def test_address_phase_accepts_selection_nested_in_draft(monkeypatch):
+    captured = {}
+
+    def fake_submit(user_id, history, latest, *, address_hint="", coords=None,
+                    session_id="", request_id="", draft=None):
+        captured["address_hint"] = address_hint
+        captured["coords"] = coords
+        return {"action": "accepted", "requestId": "req-nested"}
+
+    monkeypatch.setattr("tools.hazard_submit.submit_from_history", fake_submit)
+    app = _gate_submit_graph()
+    config = {"configurable": {"thread_id": "gate-address-nested"}}
+    list(app.stream({"task_phase": "address", "request_id": "req-nested"}, config))
+    list(app.stream(Command(resume={
+        "decision": "confirm",
+        "request_id": "req-nested",
+        "draft": {
+            "address": "三明市梅列区东新四路 1 号",
+            "longitude": 117.63,
+            "latitude": 26.26,
+        },
+    }), config))
+    assert captured["address_hint"] == "三明市梅列区东新四路 1 号"
+    assert captured["coords"] == (117.63, 26.26)

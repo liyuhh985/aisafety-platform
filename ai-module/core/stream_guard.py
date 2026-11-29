@@ -19,6 +19,12 @@
 SENTENCE_ENDS = "。！!；;？?\n"
 QUESTION_MARKS = ("？", "?")
 
+_META_COMMENTARY_RE = __import__("re").compile(
+    r"上一轮(?:已)?建议[^。！；;\n]*(?:。|！|；|;)?|"
+    r"结论不再重复[。！；;]?|"
+    r"(?:长期占用|该事实|这一事实)[^。！；;\n]{0,16}增量如下[：:]?"
+)
+
 QUESTION_DROP = "drop"      # 含问号的整句丢掉
 QUESTION_DROP_LIKE = "drop_like"  # 含问号或明显疑问句式的整句丢掉
 QUESTION_STRIP = "strip"    # 只去掉问号字符，句子留下
@@ -91,6 +97,10 @@ def _looks_like_question(sentence: str) -> bool:
     return any(text.startswith(word) for word in _QUESTION_START_WORDS)
 
 
+def _apply_meta(sentence: str) -> str:
+    return _META_COMMENTARY_RE.sub("", sentence)
+
+
 def _apply_questions(sentence: str, questions) -> str:
     """按策略处理一个整句里的问号。返回空串表示这一句被丢掉。
 
@@ -116,7 +126,8 @@ def _apply_questions(sentence: str, questions) -> str:
 
 
 def drain(buf: str, line_start: bool, *, strip_headings: bool = True,
-          questions: str = QUESTION_DROP, final: bool = False):
+          questions: str = QUESTION_DROP, strip_meta: bool = False,
+          final: bool = False):
     """把缓冲里已经能判定的部分处理掉。
 
     返回 (chunks, rest, rest_line_start)。
@@ -144,11 +155,15 @@ def drain(buf: str, line_start: bool, *, strip_headings: bool = True,
             if not final:
                 break
             piece = _apply_questions(buf[i:], questions)
+            if piece and strip_meta:
+                piece = _apply_meta(piece)
             if piece:
                 chunks.append(piece)
             i = n
             break
         piece = _apply_questions(buf[i:end + 1], questions)
+        if piece and strip_meta:
+            piece = _apply_meta(piece)
         if piece:
             chunks.append(piece)
         line_start = buf[end] == "\n"
@@ -157,7 +172,7 @@ def drain(buf: str, line_start: bool, *, strip_headings: bool = True,
 
 
 def guard_stream(tokens, *, strip_headings: bool = True,
-                 questions: str = QUESTION_DROP):
+                 questions: str = QUESTION_DROP, strip_meta: bool = False):
     """吃 token 流，按句/行过滤后逐块放出。
 
     首块不必等整篇生成完：一句到齐就放一句。句子边界被 token 切开的，
@@ -171,22 +186,22 @@ def guard_stream(tokens, *, strip_headings: bool = True,
         buf += token
         chunks, buf, line_start = drain(
             buf, line_start, strip_headings=strip_headings,
-            questions=questions, final=False)
+            questions=questions, strip_meta=strip_meta, final=False)
         for chunk in chunks:
             yield chunk
     chunks, buf, line_start = drain(
         buf, line_start, strip_headings=strip_headings,
-        questions=questions, final=True)
+        questions=questions, strip_meta=strip_meta, final=True)
     for chunk in chunks:
         yield chunk
 
 
 def enforce(text: str, *, strip_headings: bool = True,
-            questions: str = QUESTION_DROP) -> str:
+            questions: str = QUESTION_DROP, strip_meta: bool = False) -> str:
     """非流式等价物：把整段一次性喂给 guard_stream 再拼起来。
 
     注意不额外 strip()：它必须和流式输出的拼接结果逐字一致，
     需要去掉首尾空白的调用方自己 strip。
     """
     return "".join(guard_stream([text], strip_headings=strip_headings,
-                                questions=questions))
+                                questions=questions, strip_meta=strip_meta))

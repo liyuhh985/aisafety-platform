@@ -110,9 +110,6 @@
     <!-- 核心 Gemini 式 Agent 主控工作区 -->
     <main class="main-stage">
       <div class="stage-container animate-fade-in-up" :class="{ 'has-conversation': messages.length > 0 }">
-        <!-- 首页上方已办结安全治理成效动态轮播 -->
-        <ClosedHazardsCarousel />
-
         <!-- 动态大问候语 (对标 Gemini 界面) -->
         <div v-if="messages.length === 0" class="hero-greeting">
           <h1 class="greeting-title">接下来呢，{{ nickname }}？</h1>
@@ -221,23 +218,47 @@
               <div v-if="msg.interrupt && !msg.interruptHandled" class="interrupt-confirm-card">
                 <div class="interrupt-header">
                   <span class="interrupt-icon">📋</span>
-                  <span class="interrupt-question">{{ msg.interrupt.type === 'confirm_create_task' && msg.interrupt.draft ? '请确认工单信息' : (msg.interrupt.question || '需要我帮你在系统建一条隐患任务吗？') }}</span>
+                  <span class="interrupt-question">{{ msg.interrupt.type === 'confirm_create_task' && msg.interrupt.draft ? '请确认工单信息' : (msg.interrupt.type === 'ask_address' && msg.interrupt.draft ? '请补充地址并确认工单信息' : (msg.interrupt.question || '需要我帮你在系统建一条隐患任务吗？')) }}</span>
                 </div>
-                <!-- ask_address 卡片按类型分流：追问地址时只显示输入引导，不放确认建单/不用了按钮 -->
-                <div v-if="msg.interrupt.type === 'ask_address'" class="interrupt-hint-row">
-                  <span class="interrupt-hint">💡 请在下方输入框里写出具体地址后发送，例如：XX 市 XX 区 XX 路 XX 小区 / XX 地标。</span>
-                </div>
-                <template v-else-if="hasInterruptDraft(msg)">
+                <template v-if="hasInterruptDraft(msg)">
+                  <div v-if="msg.interrupt.type === 'ask_address'" class="interrupt-hint-row">
+                    <span class="interrupt-hint">💡 可使用模型识别地址，或打开弹窗搜索并选择具体地点。</span>
+                  </div>
                   <div class="interrupt-form">
-                    <label class="interrupt-field interrupt-field-wide">
+                    <div class="interrupt-field interrupt-field-wide">
                       <span class="interrupt-field-label">地址</span>
-                      <input
-                        v-model="msg.interrupt.draft.address"
-                        type="text"
-                        class="interrupt-input"
-                        placeholder="请输入具体地址"
+                      <div class="address-readonly">
+                        <div class="address-readonly-copy">
+                          <span>{{ getAddressSourceLabel(msg) }}</span>
+                          <strong :class="{ empty: !msg.interrupt.draft.address }">
+                            {{ msg.interrupt.draft.address || '未识别到具体地址' }}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          class="address-change-button"
+                          :disabled="analyzing"
+                          @click="openAddressPicker(msg)"
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <path d="m20 20-4-4"></path>
+                          </svg>
+                          <span>搜索 / 更改地址</span>
+                        </button>
+                      </div>
+                      <AddressPicker
+                        v-if="activeAddressPicker === msg"
+                        :model-value="msg.interrupt.draft.address"
+                        :longitude="msg.interrupt.draft.longitude"
+                        :latitude="msg.interrupt.draft.latitude"
+                        :district="msg.interrupt.draft.district"
+                        :open="true"
+                        :disabled="analyzing"
+                        @select="onAddressSelected(msg, $event)"
+                        @close="closeAddressPicker"
                       />
-                    </label>
+                    </div>
                     <label class="interrupt-field">
                       <span class="interrupt-field-label">类别</span>
                       <select v-model="msg.interrupt.draft.categoryList[0]" class="interrupt-input">
@@ -276,7 +297,7 @@
                     <button
                       type="button"
                       class="interrupt-btn confirm-btn"
-                      :disabled="analyzing"
+                      :disabled="analyzing || !canSubmitTask(msg.interrupt.draft)"
                       @click="handleInterruptAction(msg, 'confirm')"
                     >
                       <span>确认建单</span>
@@ -513,11 +534,12 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import ClosedHazardsCarousel from '../components/ClosedHazardsCarousel.vue'
 import SecureImage from '../components/SecureImage.vue'
+import AddressPicker from '../components/AddressPicker.vue'
 import { HAZARD_TAXONOMY, resolveHazard } from '../constants/hazardTaxonomy.js'
 import { getHazardRequestStatus } from '../api/hazard.js'
 import { HAZARD_POLL_MAX_MS, nextHazardPollDelay } from '../utils/hazardPoll.js'
+import { buildTaskInterruptReply, canSubmitTask } from '../utils/address-confirmation.mjs'
 
 defineOptions({ name: 'HomeView' })
 const router = useRouter()
@@ -563,6 +585,8 @@ const activeLock = ref({
   subcategory: '',
   title: ''
 })
+
+const activeAddressPicker = ref(null)
 
 function updateActiveLock(tax) {
   if (!tax) return
@@ -679,12 +703,42 @@ function ensureInterruptDraft(msg) {
   return draft
 }
 
+function getAddressSourceLabel(msg) {
+  const draft = msg && msg.interrupt && msg.interrupt.draft
+  if (!draft) return '待选择地址'
+  if (draft.address) {
+    return draft.addressSource === 'candidate' ? '搜索选择地址' : '模型识别地址'
+  }
+  const hasCoordinates = Number.isFinite(draft.longitude) && Number.isFinite(draft.latitude)
+  return hasCoordinates ? '地图坐标已定位' : '待选择地址'
+}
+
 function getDraftImageSource(msg) {
   const imageFileId = msg && msg.interrupt && msg.interrupt.draft && msg.interrupt.draft.image_file_id
   if (imageFileId !== undefined && imageFileId !== null && imageFileId !== '') {
     return `/api/files/${encodeURIComponent(String(imageFileId))}`
   }
   return msg && msg.image ? msg.image : ''
+}
+
+function openAddressPicker(msg) {
+  if (!msg || !msg.interrupt || !msg.interrupt.draft) return
+  activeAddressPicker.value = msg
+}
+
+function closeAddressPicker() {
+  activeAddressPicker.value = null
+}
+
+function onAddressSelected(msg, selection) {
+  const draft = ensureInterruptDraft(msg)
+  if (!draft || !selection) return
+  draft.address = String(selection.address || '').trim()
+  draft.longitude = Number.isFinite(selection.longitude) ? selection.longitude : null
+  draft.latitude = Number.isFinite(selection.latitude) ? selection.latitude : null
+  draft.district = String(selection.district || '')
+  draft.addressSource = 'candidate'
+  activeAddressPicker.value = null
 }
 
 function acceptMismatch(msg) {
@@ -1317,11 +1371,13 @@ async function handleInterruptAction(msg, decision) {
   draft.address = String(draft.address || '').replace(/[\r\n\\]/g, ' ').trim()
 
   saveChatCache()
-  await executeStreamChat('', null, null, true, JSON.stringify({
-    decision: normalizedDecision,
-    request_id: interrupt.request_id,
-    draft
-  }))
+  await executeStreamChat('', null, null, true, JSON.stringify(
+    buildTaskInterruptReply({
+      decision: normalizedDecision,
+      requestId: interrupt.request_id,
+      draft,
+    })
+  ))
 }
 
 function renderMarkdown(text) {
@@ -2933,6 +2989,73 @@ function renderMarkdown(text) {
   font-size: 12px;
 }
 
+.address-readonly {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 9px 8px 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #f8fafc, #f1f5f9);
+}
+
+.address-readonly-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.address-readonly-copy span {
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.address-readonly-copy strong {
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address-readonly-copy strong.empty {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.address-change-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ffffff, #eff6ff);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+
+.address-change-button:hover:not(:disabled) {
+  border-color: rgba(37, 99, 235, 0.4);
+  box-shadow: 0 6px 14px rgba(37, 99, 235, 0.15);
+  transform: translateY(-1px);
+}
+
+.address-change-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 /* ask_address 追问提示样式 */
 .interrupt-hint-row {
   padding: 8px 12px;
@@ -3015,7 +3138,4 @@ function renderMarkdown(text) {
 }
 
 </style>
-
-
-
 

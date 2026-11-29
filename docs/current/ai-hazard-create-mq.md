@@ -259,7 +259,8 @@ FALLBACK_LLM_EFFORT=
 |---|---|---|
 | `tools/hazard_create_queue.py` | `pool()` | 建单链路（入队 / 状态查询 / relay / 回执消费） |
 | `core/memory.py` | `pool()` | 历史记忆读写 |
-| `tools/hybrid_search.py` | `retrieval_pool()` | 检索（每轮对话热路径），需 socket 级超时，单独一个池 |
+| `tools/hybrid_search.py` | `retrieval_pool()` | 向量检索与落库回查（每轮对话热路径），需 socket 级超时，单独一个池 |
+| `tools/bm25_search.py` | `retrieval_pool()` | BM25 索引构建/刷新；服务启动后后台预热 |
 
 **规则（必须遵守）**
 1. 取出时 `ping(reconnect=True)`；坏了丢弃重建。

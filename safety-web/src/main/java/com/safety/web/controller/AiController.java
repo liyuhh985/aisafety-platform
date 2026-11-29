@@ -134,6 +134,17 @@ public class AiController {
         }
     }
 
+    @GetMapping("/address/search")
+    public R<Map<String, Object>> searchAddresses(@RequestParam String keyword) {
+        if (aiService == null) return R.fail("AI 服务未就绪");
+        try {
+            return R.ok(aiService.searchAddresses(keyword));
+        } catch (Exception e) {
+            log.error("地址搜索失败", e);
+            return R.fail("地址搜索失败");
+        }
+    }
+
     @GetMapping("/history")
     public R<Map<String, Object>> history(@RequestParam String sessionId) {
         if (aiService == null) return R.fail("AI 服务未就绪");

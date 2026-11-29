@@ -4,7 +4,7 @@
 
 **Goal:** Make every hazard submission stop at a real address confirmation step unless the user has supplied a concrete address or map coordinates, and guarantee that reports and task creation use one consistent, non-interactive contract.
 
-**Architecture:** The report may be generated before the address is known. Task creation must not start until a concrete address or selected coordinates exist. Address extraction may read only user-authored messages and explicit map selections; it must never read assistant-generated reports, regulation text, or case text. The task confirmation card must provide an address search/map picker, with a plain-text fallback that remains gated by the same validation.
+**Architecture:** The report may be generated before the address is known. Task creation must not start until a concrete address or selected coordinates exist. Address extraction may read only user-authored messages and explicit map selections; it must never read assistant-generated reports, regulation text, or case text. The task confirmation card must provide a read-only model-extracted address plus an address search/map picker. Free text is only a search query and cannot become the selected address without an explicit search result.
 
 **Tech Stack:** Python + LangGraph graph nodes, `tools/hazard_submit.py`, `tools/amap_geo.py`, Vue 3 + Vite frontend, AMap JavaScript SDK when available, pytest, Node test runner, Maven.
 
@@ -59,7 +59,7 @@ after_report:
       task_gate(address)
 
 task_gate(address):
-  the frontend shows address search + manual input
+  the frontend shows the model-extracted address and a visual search picker
   confirmation is disabled until address or coordinates are present
 
 task_gate(confirm):
@@ -70,7 +70,7 @@ task_gate(confirm):
 
 - Modify: `ai-module/tools/hazard_submit.py` — user-only address extraction, legal-text rejection, validation before submission.
 - Modify: `ai-module/core/assistant_graph.py` — pass only user-authored history to address extraction, preserve task gate behavior.
-- Create: `frontend/src/components/AddressPicker.vue` — address search, candidate selection, manual fallback, coordinate output.
+- Create: `frontend/src/components/AddressPicker.vue` — address search, candidate selection, coordinate output; no free-text fallback.
 - Modify: `frontend/src/views/HomeView.vue` — render `AddressPicker` inside the task confirmation card and submit `address` + `longitude`/`latitude`.
 - Create: `frontend/src/utils/address-confirmation.mjs` — pure address-selection and submission-gate helpers.
 - Create: `frontend/tests/address-confirmation.test.mjs` — Node tests for address selection and gate behavior.
@@ -249,7 +249,7 @@ The component must:
 - Load AMap lazily using `VITE_AMAP_KEY`; request `AMap.AutoComplete` and `AMap.PlaceSearch`.
 - Show candidate results and select one on click.
 - Emit `select` with normalized address and coordinates.
-- If AMap is unavailable, keep a manual address input and show a non-blocking message that search is unavailable.
+- If AMap is unavailable, use the authenticated server-side search fallback; the search query itself must never become a selected address.
 - Never emit a non-empty address for a failed/empty selection.
 - Use `aria-label="搜索地址"` and `data-testid="address-picker"`.
 
@@ -414,7 +414,7 @@ Expected:
 - Frontend: all Node tests and Vue compilation pass.
 - Frontend build: succeeds.
 - Maven: succeeds.
-- Manual smoke: no task is accepted until the address phase receives a non-empty address or finite coordinates.
+- Manual smoke: no task is accepted until the address phase receives either a valid model-extracted address or an explicitly selected candidate with finite coordinates.
 
 ## Out of Scope
 
@@ -447,3 +447,15 @@ Expected:
 - [ ] Add `GET /api/ai/address/search` in Python and the Java proxy.
 - [ ] In `AddressPicker`, use the browser AMap `PlaceSearch` first, then call the backend endpoint when the browser key/search is unavailable.
 - [ ] Run Python, Java, frontend tests/build; deploy the three components; verify a real online address search and confirm payload.
+
+---
+
+## Revision: Preserve Original Task Card, Add Address Modal, Remove Meta Report Text
+
+**User requirement:** Do not replace the original task confirmation card. The card must keep category, severity, description, and the original actions. Its address field must be read-only, showing the address inferred by the model; a polished “搜索/更改地址” button opens a visual address-search modal where the user can search, view map candidates, and select a replacement address. A-class slot completeness remains the hard gate for offering task creation.
+
+**Additional report rule:** The report must not include process/meta sentences such as “上一轮已建议联系物业清理并视情况上报，结论不再重复。长期占用这一事实带来的增量如下”. Reports should directly state the current facts, analysis, and actions.
+
+- [ ] Add frontend tests for read-only card address, address-change modal, and map candidate selection.
+- [ ] Add backend report post-processing tests for removing the meta sentences.
+- [ ] Keep `can_offer_task_creation`'s `missing=[]` and `report_mode != preliminary` gates unchanged.

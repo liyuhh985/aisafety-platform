@@ -38,3 +38,36 @@ def test_extract_location_keeps_real_address(monkeypatch):
     monkeypatch.setattr(hs, "_location_extractor",
                         _FakeExtractor('{"address":"三明万达广场东南角","district":"三明市"}'))
     assert hs.extract_location([], "三明万达广场东南角的消防栓出不了水") == "三明万达广场东南角"
+def test_legal_text_is_not_an_address():
+    assert hs._looks_like_address("城市道路范围内禁止擅自占用城市") is False
+
+
+def test_location_extraction_ignores_assistant_report_text(monkeypatch):
+    monkeypatch.setattr(
+        hs, "_location_extractor",
+        _FakeExtractor('{"address":"城市道路范围内禁止擅自占用城市","district":"三明市"}'),
+    )
+    history = [
+        {"role": "user", "content": "小区门口有消防通道被纸箱堵住"},
+        {"role": "assistant", "content": "《城市道路管理条例》禁止擅自占用城市道路。"},
+    ]
+    assert hs.extract_location(history, history[-1]["content"]) == ""
+
+def test_hazard_extraction_uses_only_user_text_for_address(monkeypatch):
+    captured = {}
+
+    class _CapturingExtractor(_FakeExtractor):
+        def _call_llm(self, messages, cancellation=None):
+            captured["prompt"] = messages[0]["content"]
+            return super()._call_llm(messages, cancellation=cancellation)
+
+    monkeypatch.setattr(
+        hs, "_extractor",
+        _CapturingExtractor('{"address":"","categoryList":[],"severity":1}'),
+    )
+    history = [
+        {"role": "user", "content": "小区门口有消防通道被堵"},
+        {"role": "assistant", "content": "《城市道路管理条例》禁止擅自占用城市道路。"},
+    ]
+    hs._extract(history, history[-1]["content"])
+    assert "城市道路管理条例" not in captured["prompt"]

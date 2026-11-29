@@ -269,3 +269,33 @@ def test_retired_subcategory_tokens_are_rejected_without_alias():
     )
     for value in retired:
         assert hazard_submit._normalize_category_list([value]) == [], value
+
+def test_submit_allows_selected_coordinates_without_address(monkeypatch):
+    from tools import hazard_submit
+
+    captured = {}
+    monkeypatch.setattr(hazard_submit, "_extract", lambda *a, **k: {
+        "category": "traffic/road_occupancy",
+        "address": "",
+        "district": "",
+        "description": "占道",
+        "severity": 1,
+    })
+    monkeypatch.setattr(
+        hazard_submit,
+        "geocode",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("coords should skip geocode")),
+    )
+
+    def fake_enqueue(user_id, session_id, payload):
+        captured.update(payload)
+        return {"ok": True, "requestId": "req-coords-only"}
+
+    monkeypatch.setattr(hazard_submit, "enqueue_hazard_create", fake_enqueue)
+    result = hazard_submit.submit_from_history(
+        1, [], "摊贩占道", address_hint="", coords=(117.63, 26.26),
+    )
+    assert result["action"] == "accepted"
+    assert captured["address"] == ""
+    assert captured["longitude"] == 117.63
+    assert captured["latitude"] == 26.26

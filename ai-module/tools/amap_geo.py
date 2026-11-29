@@ -5,6 +5,7 @@ from config import AMAP_WEB_KEY
 
 LOGGER = logging.getLogger(__name__)
 GEO_URL = "https://restapi.amap.com/v3/geocode/geo"
+PLACE_URL = "https://restapi.amap.com/v3/place/text"
 
 
 def _empty():
@@ -66,3 +67,67 @@ def geocode(address: str) -> dict:
         "district": _text(g.get("district")),
         "level": g.get("level", ""),
     }
+
+
+def _location_pair(value):
+    """AMap location 字符串 -> (lng, lat)；坏值返回 (None, None)。"""
+    if not value or "," not in str(value):
+        return None, None
+    left, right = str(value).split(",", 1)
+    try:
+        return float(left), float(right)
+    except (TypeError, ValueError):
+        return None, None
+
+
+def search_places(keyword: str, limit: int = 8) -> list[dict]:
+    """用服务端 Web Key 搜索地址，供浏览器 Key 不可用时降级。
+
+    返回值只包含前端地址选择器需要的字段；AMAP_WEB_KEY 永不返回给浏览器。
+    搜索失败、无 Key、超时或上游格式异常统一返回空列表，不抛错。
+    """
+    text = str(keyword or "").strip()
+    if not text or not AMAP_WEB_KEY:
+        return []
+    try:
+        size = max(1, min(int(limit), 20))
+    except (TypeError, ValueError):
+        size = 8
+    try:
+        resp = requests.get(
+            PLACE_URL,
+            params={
+                "key": AMAP_WEB_KEY,
+                "keywords": text,
+                "offset": size,
+                "page": 1,
+                "extensions": "all",
+            },
+            timeout=5,
+        )
+        data = resp.json()
+    except Exception as e:  # noqa: BLE001
+        LOGGER.warning("amap place search failed keyword=%s error=%s", text, e)
+        return []
+    if data.get("status") != "1":
+        LOGGER.warning("amap place search rejected info=%s keyword=%s",
+                       data.get("info"), text)
+        return []
+    result = []
+    for poi in (data.get("pois") or [])[:size]:
+        if not isinstance(poi, dict):
+            continue
+        longitude, latitude = _location_pair(poi.get("location"))
+        name = _text(poi.get("name"))
+        address = _text(poi.get("address"))
+        if not name and not address:
+            continue
+        result.append({
+            "id": _text(poi.get("id")),
+            "name": name,
+            "address": address,
+            "district": _text(poi.get("adname")) or _text(poi.get("cityname")),
+            "longitude": longitude,
+            "latitude": latitude,
+        })
+    return result

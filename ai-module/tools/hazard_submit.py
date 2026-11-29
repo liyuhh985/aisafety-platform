@@ -209,8 +209,9 @@ def build_task_draft(state, cancellation) -> dict:
 
 
 def _extract(history, latest) -> dict:
+    source = _user_source(history, latest)
     prompt = (
-        "请从下面对话中抽取隐患上报信息，只返回 JSON，字段："
+        "请从下面用户对话中抽取隐患上报信息，只返回 JSON，字段："
         "categoryList(隐患类别列表，最多 3 条，按重要程度从高到低排序，第一条为主类别，"
         "每条必须使用 major_code/subcategory_code 格式)，"
         "address(最具体的地点文本，如'XX市XX区XX路XX小区门口'，没有为空)，"
@@ -222,7 +223,7 @@ def _extract(history, latest) -> dict:
             for item in HAZARD_TAXONOMY
         )
         + "\n"
-        f"对话：\n{_render(history, latest)}"
+        f"用户对话：\n{source}"
     )
     try:
         resp = _extractor._call_llm([{"role": "user", "content": prompt}], cancellation=None)
@@ -245,8 +246,11 @@ def _extract(history, latest) -> dict:
         data["categoryList"] = category_list
         data["category"] = category_list[0] if category_list else ""
         data["severity"] = _as_severity(data.get("severity"))
-        if not data.get("address"):
-            data["address"] = _regex_address(_render(history, latest))
+        address = _as_text(data.get("address"))
+        if not _looks_like_address(address):
+            fallback = _regex_address(source)
+            address = fallback if _looks_like_address(fallback) else ""
+        data["address"] = address
         return data
     except Exception as e:  # noqa: BLE001
         LOGGER.warning("hazard extract failed: %s", e)
@@ -265,26 +269,50 @@ _ADDRESS_HINT_RE = re.compile(
 )
 
 
+_LEGAL_TEXT_RE = re.compile(
+    r"(禁止|不得|擅自|应当|违法|处罚|条例|规定|范围内|法律责任|责令|整改)"
+)
+
+
+def _user_messages(history):
+    """只保留用户消息；助手报告、法规正文和案例正文永远不是地址来源。"""
+    return [
+        item for item in (history or [])
+        if isinstance(item, dict) and item.get("role") == "user"
+    ]
+
+
+def _user_source(history, latest):
+    """返回地址抽取唯一允许使用的内容：用户消息 + 无历史时的用户最新句。"""
+    user_history = _user_messages(history)
+    if user_history:
+        return _render(user_history[:-1], _as_text(user_history[-1].get("content")))
+    return _render([], _as_text(latest))
+
+
 def _looks_like_address(text: str) -> bool:
     """粗判一个字符串像不像"能定位的地址"；宁可判否（回到追问地址）。"""
     value = _as_text(text)
-    return len(value) >= 4 and bool(_ADDRESS_HINT_RE.search(value))
+    if len(value) < 4:
+        return False
+    if _LEGAL_TEXT_RE.search(value):
+        return False
+    return bool(_ADDRESS_HINT_RE.search(value))
 
 
 def extract_location(history, latest) -> str:
     """轻量预抽取地址，供确认卡片在点确认之前显示。
 
-    为什么单独做一个轻量的：确认卡片要在**出报告之后、点确认之前**就把地址
-    显示出来，而 _extract 重抽取器带全套 32 小类清单、还要归一化类别，太慢。
-    这里只问地点，只返回 {"address": ..., "district": ...}。LLM 调用失败或返回
-    空时用 _regex_address 兜底，都没有则返回空串。
+    只使用用户消息作为来源。助手消息中的报告、法规和案例正文可能包含"城市道路"
+    等看似地址的片段，不能用来预填地址，更不能触发静默建单。
     """
+    source = _user_source(history, latest)
     prompt = (
-        "请从下面对话中提取用户描述的隐患地点，只返回 JSON，字段："
+        "请从下面用户描述中提取隐患地点，只返回 JSON，字段："
         "address(可定位的具体地点，如'XX市XX区XX路XX小区门口'；"
-        "如果对话里只有'楼道/楼下/家门口'这类相对位置、或根本没说地点，address 留空)，"
-        "district(省/市/区，没有为空)。不要编造，只依据对话。\n"
-        f"对话：\n{_render(history, latest)}"
+        "如果只有'楼道/楼下/家门口'这类相对位置、或根本没说地点，address 留空)，"
+        "district(省/市/区，没有为空)。不要编造，只依据用户描述。\n"
+        f"用户描述：\n{source}"
     )
     try:
         resp = _location_extractor._call_llm(
@@ -306,7 +334,7 @@ def extract_location(history, latest) -> str:
             LOGGER.warning("location extract rejected address=%r", address)
     except Exception as e:  # noqa: BLE001
         LOGGER.warning("location extract failed: %s", e)
-    fallback = _regex_address(_render(history, latest))
+    fallback = _regex_address(source)
     return fallback if _looks_like_address(fallback) else ""
 
 
@@ -337,11 +365,9 @@ def submit_from_history(user_id, history, latest, *, address_hint: str = "", coo
         category = category_list[0]
     if not category:
         return {"action": "no_category", "message": "未能识别隐患类别，暂不建任务"}
-    # 用户确认/改过的地址优先于重抽取器给出的地址
+    # 用户确认/改过的地址优先于重抽取器给出的地址；地图选中坐标本身
+    # 也是可定位信息，允许地址为空。
     address = _as_text(address_hint) or _as_text(info.get("address"))
-    if not address:
-        return {"action": "ask_address",
-                "message": "请提供具体地址（如 XX 市 XX 区 XX 路 XX 小区 / XX 地标），我好帮您定位并创建隐患任务。"}
     if not coords and draft:
         draft_longitude = info.get("longitude")
         draft_latitude = info.get("latitude")
@@ -352,6 +378,9 @@ def submit_from_history(user_id, history, latest, *, address_hint: str = "", coo
             and not isinstance(draft_latitude, bool)
         ):
             coords = (draft_longitude, draft_latitude)
+    if not address and not coords:
+        return {"action": "ask_address",
+                "message": "请提供具体地址（如 XX 市 XX 区 XX 路 XX 小区 / XX 地标），我好帮您定位并创建隐患任务。"}
     if coords:
         # 用户在图上选点：直接当坐标用，不调 geocode
         geo = {"longitude": coords[0], "latitude": coords[1]}

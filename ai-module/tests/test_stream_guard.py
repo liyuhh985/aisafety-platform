@@ -242,7 +242,7 @@ def test_emergency_guidance_fallback_is_still_prepended_when_nothing_covers(monk
     assert content.startswith(emergency_guidance_fallback("fire"))
     assert covers_emergency_points(content, "fire")
     chunks = [item["chunk"] for item in sent]
-    assert chunks == [content], "没覆盖时全程不放行，最后一次性流出" 
+    assert chunks == [content], "没覆盖时全程不放行，最后一次性流出"
     for chunk in chunks:
         assert "？" not in chunk and "?" not in chunk
 
@@ -379,3 +379,16 @@ def test_full_report_streams_sentence_by_sentence_and_keeps_headings(monkeypatch
     assert "".join(chunks) == draft                     # 拼接等于落库文本
     assert chunks[0] == "### 一、触犯法规\n"            # 标题原样保留（不剥）
     assert "### 一、触犯法规" in draft and "### 二、安全隐患" in draft
+
+def test_meta_commentary_is_dropped_from_stream_and_final_text():
+    text = (
+        "上一轮已建议联系物业清理并视情况上报，结论不再重复。"
+        "长期占用这一事实带来的增量如下：现场新增废旧家具。"
+        "### 现场事实\n\n消防通道被废旧家具堵塞。"
+    )
+    out = sg.enforce(text, strip_headings=False, questions=sg.QUESTION_KEEP, strip_meta=True)
+    assert "上一轮已建议" not in out
+    assert "结论不再重复" not in out
+    assert "增量如下" not in out
+    assert "现场新增废旧家具" in out
+    assert "### 现场事实" in out
