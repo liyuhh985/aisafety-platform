@@ -15,6 +15,8 @@ public class HazardCreateMessage {
     private String requestId;
     private Long userId;
     private String sessionId;
+    /** 内部观测字段：Python Outbox 持久化、Relay 写入 MQ Header。 */
+    private String traceId;
     private String category;
     /** 多类别上报（最多 3 条，第一条为主类别） */
     private List<String> categoryList;

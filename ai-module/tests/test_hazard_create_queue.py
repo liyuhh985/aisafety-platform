@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core.trace import get_trace_id, reset_trace_id, set_trace_id
 from tools import hazard_create_queue as q
 
 
@@ -139,10 +140,10 @@ class FakePublisher(q.Publisher):
     def process_data_events(self):
         self.keepalives += 1
 
-    def publish(self, routing_key, body):
+    def publish(self, routing_key, body, trace_id=None):
         if self.raise_on_publish:
             raise RuntimeError("rabbit down")
-        self.calls.append((routing_key, body))
+        self.calls.append((routing_key, body, trace_id))
 
     def close(self):
         self.closed = True
@@ -259,7 +260,7 @@ def test_relay_publishes_and_marks_published():
     published = q.RelayWorker(pub).run_once(connect=lambda: conn)
 
     assert published == 1
-    assert pub.calls == [(q.HAZARD_CREATE_ROUTING_KEY, '{"requestId":"req-x"}')]
+    assert pub.calls == [(q.HAZARD_CREATE_ROUTING_KEY, '{"requestId":"req-x"}', "req-x")]
     assert conn.sql_containing("SET status = %s, locked_at = NULL, last_error = NULL")
     assert conn.sql_containing("UPDATE ai_hazard_create_request SET status = %s")
 
@@ -404,3 +405,127 @@ def test_retention_no_rows_returns_zero():
     worker = q.RequestRetentionWorker(batch_size=10)
     assert worker.run_once(connect=lambda: conn) == 0
     assert conn.commits == 1
+
+def test_enqueue_persists_current_trace_id_in_request_and_outbox():
+    conn = FakeConn()
+    token = set_trace_id("trace-enqueue-1")
+    try:
+        result = q.enqueue_hazard_create(7, "sess-1", {"category": "fire/x"}, connect=lambda: conn)
+    finally:
+        reset_trace_id(token)
+
+    assert result["ok"] is True
+    request_params = conn.sql_containing("INSERT INTO ai_hazard_create_request")[0][1]
+    outbox_params = conn.sql_containing("INSERT INTO ai_hazard_create_outbox")[0][1]
+    request_body = json.loads(request_params[3])
+    outbox_body = json.loads(outbox_params[2])
+    assert request_body["traceId"] == "trace-enqueue-1"
+    assert outbox_body["traceId"] == "trace-enqueue-1"
+
+
+def test_relay_forwards_persisted_trace_id_to_publisher():
+    row = (1, "req-x", '{"requestId":"req-x","traceId":"trace-mq-1"}', 0)
+    conn = FakeConn(claimable=[row])
+    pub = FakePublisher()
+
+    assert q.RelayWorker(pub).run_once(connect=lambda: conn) == 1
+    assert pub.calls == [(q.HAZARD_CREATE_ROUTING_KEY, row[2], "trace-mq-1")]
+
+def test_rabbit_publisher_writes_trace_header(monkeypatch):
+    import types
+    monkeypatch.setitem(
+        sys.modules, "pika",
+        types.SimpleNamespace(BasicProperties=lambda **kwargs: types.SimpleNamespace(**kwargs)),
+    )
+
+    class OpenConn:
+        is_open = True
+
+    class CaptureChannel:
+        is_open = True
+
+        def __init__(self):
+            self.calls = []
+
+        def basic_publish(self, **kwargs):
+            self.calls.append(kwargs)
+
+    channel = CaptureChannel()
+    publisher = q.RabbitPublisher()
+    publisher._conn = OpenConn()
+    publisher._channel = channel
+
+    publisher.publish(q.HAZARD_CREATE_ROUTING_KEY, '{"requestId":"req-x"}', "trace-header-1")
+
+    props = channel.calls[0]["properties"]
+    assert props.headers[q.TRACE_ID_HEADER] == "trace-header-1"
+
+
+def test_result_consumer_restores_header_trace_during_apply(monkeypatch):
+    seen = []
+
+    def fake_apply(payload, connect=None):
+        seen.append(get_trace_id())
+        return True
+
+    monkeypatch.setattr(q, "apply_result", fake_apply)
+    consumer = q.ResultConsumer(connect=lambda: FakeConn())
+    payload = consumer.handle_message(
+        b'{"requestId":"req-result-1","status":"SUCCESS","hazardId":9}',
+        "trace-result-1",
+    )
+
+    assert payload["requestId"] == "req-result-1"
+    assert seen == ["trace-result-1"]
+    assert get_trace_id() == "-"
+
+
+def test_result_consumer_falls_back_to_request_id_without_header(monkeypatch):
+    seen = []
+
+    def fake_apply(payload, connect=None):
+        seen.append(get_trace_id())
+        return True
+
+    monkeypatch.setattr(q, "apply_result", fake_apply)
+    consumer = q.ResultConsumer(connect=lambda: FakeConn())
+    consumer.handle_message(b'{"requestId":"req-result-fallback","status":"SUCCESS"}', None)
+
+    assert seen == ["req-result-fallback"]
+
+
+def test_result_consumer_logs_failure_inside_trace_context(monkeypatch):
+    seen = []
+
+    class CaptureLogger:
+        def exception(self, *args, **kwargs):
+            seen.append(get_trace_id())
+
+    def fail_apply(payload, connect=None):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(q, "apply_result", fail_apply)
+    consumer = q.ResultConsumer(connect=lambda: FakeConn(), logger=CaptureLogger())
+
+    with pytest.raises(RuntimeError):
+        consumer.handle_message(b'{"requestId":"req-fail","status":"FAILED"}', "trace-fail-1")
+
+    assert seen == ["trace-fail-1"]
+
+def test_relay_failure_log_keeps_message_trace():
+    row = (1, "req-log", '{"requestId":"req-log","traceId":"trace-relay-log"}', 0)
+    conn = FakeConn(claimable=[row])
+    seen = []
+
+    class CaptureLogger:
+        def warning(self, *args, **kwargs):
+            seen.append(get_trace_id())
+
+        def exception(self, *args, **kwargs):
+            seen.append(get_trace_id())
+
+    q.RelayWorker(
+        FakePublisher(raise_on_publish=True), logger=CaptureLogger()
+    ).run_once(connect=lambda: conn)
+
+    assert seen == ["trace-relay-log"]

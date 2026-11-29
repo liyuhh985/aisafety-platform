@@ -4,12 +4,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.client.RestTemplate;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import java.lang.reflect.Field;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -34,6 +36,34 @@ class AiServiceStreamCancellationTest {
         invokeCallbacks(analyze, "timeoutCallback", null);
 
         verify(analyzeFuture).cancel(true);
+    }
+
+    @Test
+    void cancellationBeforeWorkerStartsRecordsCancelledExactlyOnce() throws Exception {
+        RestTemplate rest = mock(RestTemplate.class);
+        ExecutorService executor = mock(ExecutorService.class);
+        Future<?> future = mock(Future.class);
+        doReturn(future).when(executor).submit(any(Runnable.class));
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        try {
+            AiService service = new AiService(
+                    rest, "http://python", "shared-token", executor, registry);
+            SseEmitter emitter = service.analyzeStream(null, "test", 1L);
+
+            invokeCallbacks(emitter, "timeoutCallback", null);
+
+            assertEquals(1.0, registry.counter(
+                    "ai_stream_requests_total",
+                    "endpoint", "analyze_stream",
+                    "outcome", "cancelled").count());
+            assertEquals(1L, registry.timer(
+                    "ai.stream.duration",
+                    "endpoint", "analyze_stream",
+                    "outcome", "cancelled").count());
+            verify(future).cancel(true);
+        } finally {
+            registry.close();
+        }
     }
 
     private static void assertCallbacksRegistered(SseEmitter emitter) throws Exception {

@@ -26,6 +26,15 @@ from core.memory import (
     session_backend_status,
 )
 from core.cancellation import CancellationToken
+from core.trace import (
+    TRACE_ID_HEADER,
+    get_trace_id,
+    install_trace_logging,
+    reset_trace_id,
+    sanitize_trace_id,
+    set_trace_id,
+    wrap_callable,
+)
 from core.assistant_graph import (
     checkpoint_backend_status,
     clear_thread,
@@ -37,6 +46,7 @@ from config import (AI_BIND_HOST, AI_BIND_PORT, AI_CORS_ORIGINS, AI_INTERNAL_TOK
                       HAZARD_CREATE_WORKER_INLINE)
 
 logger = logging.getLogger("safety.ai")
+install_trace_logging(logger)
 
 
 def _log_backend_choice() -> None:
@@ -61,6 +71,8 @@ def _log_backend_choice() -> None:
 @asynccontextmanager
 async def _lifespan(_app):
     """本地开发可选：把建单 MQ worker 跑在进程内；生产用独立进程 hazard_create_worker.py。"""
+    # uvicorn 在加载 app 后才会安装自己的 Handler，因此生命周期开始时再统一包装一次。
+    install_trace_logging()
     stop = threading.Event()
     threads = []
     if HAZARD_CREATE_WORKER_INLINE:
@@ -86,8 +98,19 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(AI_CORS_ORIGINS),
     allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["Content-Type", "X-Internal-Token"],
+    allow_headers=["Content-Type", "X-Internal-Token", TRACE_ID_HEADER],
+    expose_headers=[TRACE_ID_HEADER],
 )
+
+
+async def _with_trace(trace_id: str, agen):
+    """确保 StreamingResponse 异步生成器执行期间 ContextVar 保持有效。"""
+    token = set_trace_id(trace_id)
+    try:
+        async for item in agen:
+            yield item
+    finally:
+        reset_trace_id(token)
 
 
 @app.middleware("http")
@@ -106,6 +129,19 @@ async def require_internal_token(request: Request, call_next):
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
 
+# 放在 require_internal_token 之后注册，FastAPI 中间件按洋葱模型后注册先执行（处于最外层）
+@app.middleware("http")
+async def attach_trace_id(request: Request, call_next):
+    """最外层全链路 TraceId 中间件：提取或生成 X-Trace-Id，绑定到 ContextVar 并回写响应头。"""
+    trace_id = sanitize_trace_id(request.headers.get(TRACE_ID_HEADER))
+    token = set_trace_id(trace_id)
+    try:
+        response = await call_next(request)
+        response.headers[TRACE_ID_HEADER] = trace_id
+        return response
+    finally:
+        reset_trace_id(token)
+
 # 图片处理是阻塞的（PIL 解码/缩放 + 同步 HTTP 等视觉模型，最长 60s）。
 # uvicorn 只有一个事件循环，而所有会话的 SSE 逐字输出都跑在这个循环上，
 # 所以阻塞调用必须挪进线程池，否则一个带图请求会冻住所有人的打字机效果。
@@ -116,7 +152,7 @@ _IMAGE_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="img-io")
 async def _run_blocking(fn, *args):
     """把阻塞函数丢到线程池执行，避免卡住事件循环。"""
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_IMAGE_EXECUTOR, fn, *args)
+    return await loop.run_in_executor(_IMAGE_EXECUTOR, wrap_callable(fn), *args)
 
 # ====== 兼容入口的共用部件 ======
 # 全仓只有一套编排：老接口（analyze / chat）与新接口（assistant）都跑同一张助手图，
@@ -299,7 +335,7 @@ async def analyze_stream(
                 lease.release()
                 _unlink_quietly(image_path)
 
-        return StreamingResponse(generate(), media_type="text/event-stream",
+        return StreamingResponse(_with_trace(get_trace_id(), generate()), media_type="text/event-stream",
                                  headers={"X-Session-Id": sid})
     except Exception:
         lease.release()
@@ -377,7 +413,7 @@ async def chat_stream(
                         pass
                 lease.release()
 
-        return StreamingResponse(generate(), media_type="text/event-stream")
+        return StreamingResponse(_with_trace(get_trace_id(), generate()), media_type="text/event-stream")
     except Exception:
         lease.release()
         raise
@@ -508,7 +544,7 @@ async def assistant_stream(
                 lease.release()
                 _unlink_quietly(image_path)
 
-        return StreamingResponse(generate(), media_type="text/event-stream", headers={"X-Session-Id": sid})
+        return StreamingResponse(_with_trace(get_trace_id(), generate()), media_type="text/event-stream", headers={"X-Session-Id": sid})
     except Exception:
         lease.release()
         _unlink_quietly(image_path)
