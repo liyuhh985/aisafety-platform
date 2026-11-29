@@ -71,5 +71,3 @@
 - [x] Verify `/api/ai/health`.
 - [x] Run a real case search and regulation search.
 - [x] Record deployment hash and evidence.
-
-
