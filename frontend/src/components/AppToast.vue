@@ -25,12 +25,10 @@ defineProps({
   gap: 8px;
   max-width: min(420px, calc(100vw - 48px));
   padding: 10px 16px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border: 1px solid rgba(37, 99, 235, 0.2);
   border-radius: 9999px;
-  box-shadow: 0 10px 30px -4px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(37, 99, 235, 0.08);
+  box-shadow: 0 10px 30px -4px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.08);
   font-size: 12.5px;
   color: #1e293b;
 }

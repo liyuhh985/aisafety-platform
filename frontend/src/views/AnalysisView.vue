@@ -628,7 +628,7 @@ const renderedReport = computed(() => renderMarkdown(reportContent.value))
   border-color: rgba(26, 115, 232, 0.4);
   color: #1a73e8;
   transform: translateX(-2px);
-  box-shadow: 0 4px 12px rgba(26, 115, 232, 0.08);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
 .title-wrap {
@@ -678,7 +678,7 @@ const renderedReport = computed(() => renderMarkdown(reportContent.value))
 }
 .capsule-dot.analyzing {
   background: #1a73e8;
-  box-shadow: 0 0 6px rgba(26, 115, 232, 0.4);
+  box-shadow: 0 0 6px rgba(15, 23, 42, 0.4);
   animation: pulse-dot 1.5s infinite;
 }
 .capsule-dot.done {
@@ -818,7 +818,7 @@ const renderedReport = computed(() => renderMarkdown(reportContent.value))
 .scan-laser {
   position: absolute;
   top: 0; left: 0; right: 0; height: 2px;
-  background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+  background: #38bdf8;
   box-shadow: 0 0 10px #38bdf8;
   animation: laser-scan 2.4s ease-in-out infinite;
 }
@@ -833,8 +833,7 @@ const renderedReport = computed(() => renderMarkdown(reportContent.value))
   top: 10px; right: 10px;
   display: flex; align-items: center; gap: 4px;
   padding: 5px 12px;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(8px);
+  background: #ffffff;
   border: 1px solid #fecaca;
   color: #dc2626;
   border-radius: 9999px;

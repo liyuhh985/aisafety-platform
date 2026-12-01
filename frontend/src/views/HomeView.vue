@@ -110,14 +110,14 @@
     <!-- 核心 Gemini 式 Agent 主控工作区 -->
     <main class="main-stage">
       <div class="stage-container animate-fade-in-up" :class="{ 'has-conversation': messages.length > 0 }">
-        <!-- 首页上方已办结安全治理成效动态轮播 -->
-        <ClosedHazardsCarousel />
-
         <!-- 动态大问候语 (对标 Gemini 界面) -->
         <div v-if="messages.length === 0" class="hero-greeting">
-          <h1 class="greeting-title">接下来呢，{{ nickname }}？</h1>
+          <h1 class="greeting-title">今天要处理哪处隐患？</h1>
           <p class="greeting-subtitle">描述现场安全问题，或上传现场照片即刻启动多模态视觉研判与法规比对</p>
         </div>
+
+        <!-- 输入引导：图文输入的两种起手方式，动态示例，点击只填入输入框，不自动发送 -->
+        <InputGuideShowcase v-if="messages.length === 0" @pick="applyGuide" />
 
         <!-- 聊天/研判流式对话记录 -->
         <div v-if="messages.length > 0" class="conversation-stream">
@@ -210,7 +210,7 @@
                     :key="iIdx"
                     class="taxonomy-issue-tag"
                   >
-                    🏷️ {{ issue.major_label || issue.major_code }} · {{ issue.subcategory_label || issue.subcategory_code }}
+                    {{ issue.major_label || issue.major_code }} · {{ issue.subcategory_label || issue.subcategory_code }}
                   </span>
                 </div>
               </div>
@@ -221,23 +221,47 @@
               <div v-if="msg.interrupt && !msg.interruptHandled" class="interrupt-confirm-card">
                 <div class="interrupt-header">
                   <span class="interrupt-icon">📋</span>
-                  <span class="interrupt-question">{{ msg.interrupt.type === 'confirm_create_task' && msg.interrupt.draft ? '请确认工单信息' : (msg.interrupt.question || '需要我帮你在系统建一条隐患任务吗？') }}</span>
+                  <span class="interrupt-question">{{ msg.interrupt.type === 'confirm_create_task' && msg.interrupt.draft ? '请确认工单信息' : (msg.interrupt.type === 'ask_address' && msg.interrupt.draft ? '请补充地址并确认工单信息' : (msg.interrupt.question || '需要我帮你在系统建一条隐患任务吗？')) }}</span>
                 </div>
-                <!-- ask_address 卡片按类型分流：追问地址时只显示输入引导，不放确认建单/不用了按钮 -->
-                <div v-if="msg.interrupt.type === 'ask_address'" class="interrupt-hint-row">
-                  <span class="interrupt-hint">💡 请在下方输入框里写出具体地址后发送，例如：XX 市 XX 区 XX 路 XX 小区 / XX 地标。</span>
-                </div>
-                <template v-else-if="hasInterruptDraft(msg)">
+                <template v-if="hasInterruptDraft(msg)">
+                  <div v-if="msg.interrupt.type === 'ask_address'" class="interrupt-hint-row">
+                    <span class="interrupt-hint">可使用模型识别地址，或打开弹窗搜索并选择具体地点。</span>
+                  </div>
                   <div class="interrupt-form">
-                    <label class="interrupt-field interrupt-field-wide">
+                    <div class="interrupt-field interrupt-field-wide">
                       <span class="interrupt-field-label">地址</span>
-                      <input
-                        v-model="msg.interrupt.draft.address"
-                        type="text"
-                        class="interrupt-input"
-                        placeholder="请输入具体地址"
+                      <div class="address-readonly">
+                        <div class="address-readonly-copy">
+                          <span>{{ getAddressSourceLabel(msg) }}</span>
+                          <strong :class="{ empty: !msg.interrupt.draft.address }">
+                            {{ msg.interrupt.draft.address || '未识别到具体地址' }}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          class="address-change-button"
+                          :disabled="analyzing"
+                          @click="openAddressPicker(msg)"
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <path d="m20 20-4-4"></path>
+                          </svg>
+                          <span>搜索 / 更改地址</span>
+                        </button>
+                      </div>
+                      <AddressPicker
+                        v-if="activeAddressPicker === msg"
+                        :model-value="msg.interrupt.draft.address"
+                        :longitude="msg.interrupt.draft.longitude"
+                        :latitude="msg.interrupt.draft.latitude"
+                        :district="msg.interrupt.draft.district"
+                        :open="true"
+                        :disabled="analyzing"
+                        @select="onAddressSelected(msg, $event)"
+                        @close="closeAddressPicker"
                       />
-                    </label>
+                    </div>
                     <label class="interrupt-field">
                       <span class="interrupt-field-label">类别</span>
                       <select v-model="msg.interrupt.draft.categoryList[0]" class="interrupt-input">
@@ -276,7 +300,7 @@
                     <button
                       type="button"
                       class="interrupt-btn confirm-btn"
-                      :disabled="analyzing"
+                      :disabled="analyzing || !canSubmitTask(msg.interrupt.draft)"
                       @click="handleInterruptAction(msg, 'confirm')"
                     >
                       <span>确认建单</span>
@@ -360,7 +384,7 @@
             <!-- 预选隐患大类提示胶囊 (规范要求：可选，默认自动判断，绝不阻塞发消息) -->
             <div class="major-hint-row">
               <div class="major-selector-capsule" @click.stop="toggleMajorDropdown" title="点击选择或切换隐患领域">
-                <span class="selector-icon">🏷️</span>
+                
                 <span class="selector-label">
                   {{ selectedMajor ? selectedMajor.label : '隐患领域: 自动判断' }}
                 </span>
@@ -387,7 +411,7 @@
                     :class="{ active: !selectedMajorCode }"
                     @click="chooseMajor('')"
                   >
-                    ⚡ 不确定，自动判断
+                    不确定，自动判断
                   </button>
                   <button
                     v-for="m in HAZARD_TAXONOMY"
@@ -439,7 +463,7 @@
               <input ref="fileInputRef" type="file" accept="image/*" style="display:none" @change="onFileSelected" />
 
               <div class="model-badge-capsule" title="当前连接多模态视觉研判模型">
-                <span class="sparkle-icon">✦</span>
+                
                 <span class="model-text">多模态研判模式</span>
               </div>
             </div>
@@ -480,7 +504,7 @@
                 <div class="banner-title-line">
                   <span class="banner-title">专业隐患研判工作台</span>
                   <span class="pro-badge">
-                    <span class="sparkle-icon">✨</span>
+                    
                     <span>旗舰研判模式 · PRO</span>
                   </span>
                 </div>
@@ -513,11 +537,13 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import ClosedHazardsCarousel from '../components/ClosedHazardsCarousel.vue'
 import SecureImage from '../components/SecureImage.vue'
+import InputGuideShowcase from '../components/InputGuideShowcase.vue'
+import AddressPicker from '../components/AddressPicker.vue'
 import { HAZARD_TAXONOMY, resolveHazard } from '../constants/hazardTaxonomy.js'
 import { getHazardRequestStatus } from '../api/hazard.js'
 import { HAZARD_POLL_MAX_MS, nextHazardPollDelay } from '../utils/hazardPoll.js'
+import { buildTaskInterruptReply, canSubmitTask } from '../utils/address-confirmation.mjs'
 
 defineOptions({ name: 'HomeView' })
 const router = useRouter()
@@ -563,6 +589,8 @@ const activeLock = ref({
   subcategory: '',
   title: ''
 })
+
+const activeAddressPicker = ref(null)
 
 function updateActiveLock(tax) {
   if (!tax) return
@@ -679,12 +707,42 @@ function ensureInterruptDraft(msg) {
   return draft
 }
 
+function getAddressSourceLabel(msg) {
+  const draft = msg && msg.interrupt && msg.interrupt.draft
+  if (!draft) return '待选择地址'
+  if (draft.address) {
+    return draft.addressSource === 'candidate' ? '搜索选择地址' : '模型识别地址'
+  }
+  const hasCoordinates = Number.isFinite(draft.longitude) && Number.isFinite(draft.latitude)
+  return hasCoordinates ? '地图坐标已定位' : '待选择地址'
+}
+
 function getDraftImageSource(msg) {
   const imageFileId = msg && msg.interrupt && msg.interrupt.draft && msg.interrupt.draft.image_file_id
   if (imageFileId !== undefined && imageFileId !== null && imageFileId !== '') {
     return `/api/files/${encodeURIComponent(String(imageFileId))}`
   }
   return msg && msg.image ? msg.image : ''
+}
+
+function openAddressPicker(msg) {
+  if (!msg || !msg.interrupt || !msg.interrupt.draft) return
+  activeAddressPicker.value = msg
+}
+
+function closeAddressPicker() {
+  activeAddressPicker.value = null
+}
+
+function onAddressSelected(msg, selection) {
+  const draft = ensureInterruptDraft(msg)
+  if (!draft || !selection) return
+  draft.address = String(selection.address || '').trim()
+  draft.longitude = Number.isFinite(selection.longitude) ? selection.longitude : null
+  draft.latitude = Number.isFinite(selection.latitude) ? selection.latitude : null
+  draft.district = String(selection.district || '')
+  draft.addressSource = 'candidate'
+  activeAddressPicker.value = null
 }
 
 function acceptMismatch(msg) {
@@ -699,6 +757,29 @@ function modifyMismatch(msg) {
 }
 
 const inputText = ref('')
+
+// 输入引导：点击示例只填入输入框，不自动发送
+async function applyGuide({ text, image }) {
+  inputText.value = text || ''
+  if (image) {
+    try {
+      const res = await fetch(image)
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      const blob = await res.blob()
+      const name = image.split('/').pop() || 'sample.jpg'
+      const file = new File([blob], name, { type: blob.type || 'image/jpeg' })
+      if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+      selectedFile.value = file
+      previewUrl.value = URL.createObjectURL(file)
+    } catch (err) {
+      alert('示例图片加载失败，请改用文字描述或手动上传照片')
+    }
+  }
+  nextTick(() => {
+    textareaRef.value?.focus()
+    autoResizeTextarea()
+  })
+}
 const textareaRef = ref(null)
 const isInputFocused = ref(false)
 const isDragging = ref(false)
@@ -1317,11 +1398,13 @@ async function handleInterruptAction(msg, decision) {
   draft.address = String(draft.address || '').replace(/[\r\n\\]/g, ' ').trim()
 
   saveChatCache()
-  await executeStreamChat('', null, null, true, JSON.stringify({
-    decision: normalizedDecision,
-    request_id: interrupt.request_id,
-    draft
-  }))
+  await executeStreamChat('', null, null, true, JSON.stringify(
+    buildTaskInterruptReply({
+      decision: normalizedDecision,
+      requestId: interrupt.request_id,
+      draft,
+    })
+  ))
 }
 
 function renderMarkdown(text) {
@@ -1350,9 +1433,7 @@ function renderMarkdown(text) {
   position: sticky;
   top: 0;
   z-index: 100;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
   padding: 12px 24px;
 }
@@ -1378,7 +1459,7 @@ function renderMarkdown(text) {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   flex-shrink: 0;
 }
@@ -1453,7 +1534,7 @@ function renderMarkdown(text) {
   color: #1a73e8;
   font-weight: 600;
   border-color: rgba(26, 115, 232, 0.2);
-  box-shadow: 0 2px 10px rgba(26, 115, 232, 0.15);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.15);
 }
 
 .nav-link.active-link .nav-icon-box {
@@ -1491,7 +1572,7 @@ function renderMarkdown(text) {
   gap: 8px;
   padding: 4px 6px 4px 8px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.95);
+  background: #ffffff;
   border: 1px solid rgba(226, 232, 240, 0.9);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1500,14 +1581,14 @@ function renderMarkdown(text) {
 .user-pill:hover {
   background: #ffffff;
   border-color: rgba(191, 219, 254, 0.9);
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
 }
 
 .user-avatar-badge {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  background: #eff6ff;
   border: 1px solid #bfdbfe;
   display: flex;
   align-items: center;
@@ -1648,9 +1729,7 @@ function renderMarkdown(text) {
   align-items: center;
   justify-content: space-between;
   padding: 8px 14px 8px 16px;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border: 1px solid rgba(226, 232, 240, 0.9);
   box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(0, 0, 0, 0.02);
   border-radius: 9999px;
@@ -1659,9 +1738,9 @@ function renderMarkdown(text) {
 }
 
 .stream-toolbar:hover {
-  background: rgba(255, 255, 255, 0.98);
+  background: #ffffff;
   border-color: rgba(191, 219, 254, 0.9);
-  box-shadow: 0 6px 24px -2px rgba(37, 99, 235, 0.08), 0 2px 4px rgba(0, 0, 0, 0.03);
+  box-shadow: 0 6px 24px -2px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(0, 0, 0, 0.03);
 }
 
 .session-status-badge {
@@ -1718,14 +1797,14 @@ function renderMarkdown(text) {
   gap: 6px;
   padding: 5px 14px 5px 10px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #ffffff 0%, #f0f7ff 100%);
+  background: #ffffff;
   border: 1px solid rgba(191, 219, 254, 0.85);
   color: #1d4ed8;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.06);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
   white-space: nowrap;
 }
 
@@ -1742,11 +1821,11 @@ function renderMarkdown(text) {
 }
 
 .new-chat-btn:hover {
-  background: linear-gradient(135deg, #ffffff 0%, #e0effe 100%);
+  background: #ffffff;
   border-color: #60a5fa;
   color: #1e40af;
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.14);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
 }
 
 .new-chat-btn:hover .new-chat-icon-box {
@@ -1770,10 +1849,9 @@ function renderMarkdown(text) {
   padding: 9px 18px;
   margin-bottom: 12px;
   border-radius: 12px;
-  background: linear-gradient(135deg, rgba(239, 246, 255, 0.95) 0%, rgba(240, 253, 250, 0.9) 100%);
+  background: rgba(239, 246, 255, 0.95);
   border: 1px solid rgba(191, 219, 254, 0.85);
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.05);
-  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
   animation: fadeIn 0.25s ease-out;
 }
 
@@ -1815,7 +1893,7 @@ function renderMarkdown(text) {
 .locked-rule-tip {
   font-size: 11.5px;
   color: #64748b;
-  background: rgba(255, 255, 255, 0.7);
+  background: #ffffff;
   padding: 2px 9px;
   border-radius: 6px;
   border: 1px dashed rgba(203, 213, 225, 0.9);
@@ -1899,16 +1977,16 @@ function renderMarkdown(text) {
 .gemini-input-card {
   width: 100%;
   background: #ffffff;
-  border-radius: 28px;
-  border: 1.5px solid rgba(26, 115, 232, 0.12);
-  box-shadow: 0 8px 32px -4px rgba(0, 0, 0, 0.06), 0 3px 10px rgba(26, 115, 232, 0.04);
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   padding: 18px 28px;
   margin: 8px 0;
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .gemini-input-card.is-focused, .gemini-input-card:hover {
   border-color: rgba(26, 115, 232, 0.45);
-  box-shadow: 0 12px 38px -4px rgba(26, 115, 232, 0.18), 0 4px 12px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 12px 38px -4px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(0, 0, 0, 0.05);
 }
 .gemini-input-card.dragover {
   border-color: #1a73e8;
@@ -1975,7 +2053,7 @@ function renderMarkdown(text) {
   gap: 12px;
   padding: 8px 12px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+  background: #fffbeb;
   border: 1px solid #fde68a;
   box-shadow: 0 2px 6px rgba(245, 158, 11, 0.1);
   animation: fadeIn 0.25s ease-out;
@@ -2005,7 +2083,7 @@ function renderMarkdown(text) {
   gap: 5px;
   padding: 5px 12px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  background: #ea580c;
   color: #ffffff;
   border: none;
   font-size: 12px;
@@ -2017,7 +2095,7 @@ function renderMarkdown(text) {
 }
 
 .re-report-btn:hover {
-  background: linear-gradient(135deg, #c2410c 0%, #b45309 100%);
+  background: #c2410c;
   box-shadow: 0 4px 10px rgba(234, 88, 12, 0.35);
   transform: translateY(-1px);
 }
@@ -2035,7 +2113,7 @@ function renderMarkdown(text) {
   gap: 8px;
   padding: 8px 12px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+  background: #fef2f2;
   border: 1px solid #fecaca;
   color: #991b1b;
   font-size: 12px;
@@ -2057,9 +2135,9 @@ function renderMarkdown(text) {
   margin-top: 10px;
   padding: 10px 14px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.95);
+  background: #ffffff;
   border: 1px solid #dbeafe;
-  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.08);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
   animation: fadeIn 0.25s ease-out;
 }
 
@@ -2436,7 +2514,7 @@ function renderMarkdown(text) {
   color: #1a73e8;
   border-color: rgba(26, 115, 232, 0.35);
   transform: translateY(-1.5px);
-  box-shadow: 0 3px 10px rgba(26, 115, 232, 0.12);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
 }
 .attach-pill-btn:active {
   transform: scale(0.95);
@@ -2484,18 +2562,18 @@ function renderMarkdown(text) {
   padding: 9px 18px;
   border-radius: 9999px;
   border: none;
-  background: linear-gradient(135deg, #1a73e8 0%, #2563eb 100%);
+  background: #1a73e8;
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 4px 14px rgba(26, 115, 232, 0.32);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.32);
 }
 .send-pill-btn:hover:not(:disabled) {
   transform: translateY(-1.5px) scale(1.02);
-  background: linear-gradient(135deg, #1557b0 0%, #1d4ed8 100%);
-  box-shadow: 0 6px 20px rgba(26, 115, 232, 0.45);
+  background: #1557b0;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.45);
 }
 .send-pill-btn:active:not(:disabled) {
   transform: scale(0.95);
@@ -2524,10 +2602,10 @@ function renderMarkdown(text) {
   align-items: center;
   justify-content: space-between;
   cursor: pointer;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.95) 100%);
+  background: rgba(255, 255, 255, 0.98);
   border-radius: 18px;
   border: 1px solid rgba(26, 115, 232, 0.16);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03), 0 1px 3px rgba(26, 115, 232, 0.04);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03), 0 1px 3px rgba(15, 23, 42, 0.04);
   transition: all 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   position: relative;
   overflow: hidden;
@@ -2536,7 +2614,7 @@ function renderMarkdown(text) {
 .direct-workbench-banner:hover {
   transform: translateY(-2px);
   border-color: rgba(26, 115, 232, 0.45);
-  box-shadow: 0 8px 28px rgba(26, 115, 232, 0.12), 0 2px 6px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
 .direct-workbench-banner:active {
@@ -2563,12 +2641,12 @@ function renderMarkdown(text) {
   width: 44px;
   height: 44px;
   border-radius: 14px;
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  background: #eff6ff;
   border: 1px solid rgba(26, 115, 232, 0.2);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 3px 10px rgba(26, 115, 232, 0.15);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.15);
   position: relative;
   z-index: 2;
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2616,7 +2694,7 @@ function renderMarkdown(text) {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  background: #eff6ff;
   border: 1px solid rgba(26, 115, 232, 0.25);
   color: #1a73e8;
   font-size: 11px;
@@ -2653,18 +2731,18 @@ function renderMarkdown(text) {
   gap: 8px;
   padding: 9px 18px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #1a73e8 0%, #2563eb 100%);
+  background: #1a73e8;
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
-  box-shadow: 0 4px 14px rgba(26, 115, 232, 0.28);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28);
   transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   flex-shrink: 0;
 }
 
 .direct-workbench-banner:hover .banner-cta-btn {
-  background: linear-gradient(135deg, #1557b0 0%, #1d4ed8 100%);
-  box-shadow: 0 6px 18px rgba(26, 115, 232, 0.38);
+  background: #1557b0;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.38);
   transform: translateY(-1px);
 }
 
@@ -2720,7 +2798,7 @@ function renderMarkdown(text) {
     padding: 3px 6px 3px 6px !important;
     gap: 6px !important;
     border-radius: 9999px !important;
-    background: rgba(255, 255, 255, 0.95) !important;
+    background: #ffffff !important;
   }
   .user-avatar-badge {
     width: 20px !important;
@@ -2933,6 +3011,73 @@ function renderMarkdown(text) {
   font-size: 12px;
 }
 
+.address-readonly {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 9px 8px 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 11px;
+  background: #f8fafc;
+}
+
+.address-readonly-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.address-readonly-copy span {
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.address-readonly-copy strong {
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address-readonly-copy strong.empty {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.address-change-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.08);
+  color: #1d4ed8;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+
+.address-change-button:hover:not(:disabled) {
+  border-color: rgba(37, 99, 235, 0.4);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.15);
+  transform: translateY(-1px);
+}
+
+.address-change-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 /* ask_address 追问提示样式 */
 .interrupt-hint-row {
   padding: 8px 12px;
@@ -2960,7 +3105,7 @@ function renderMarkdown(text) {
   gap: 7px;
   padding: 7px 16px 7px 12px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #f0fdf4 0%, #e0f2fe 100%);
+  background: #f0fdf4;
   border: 1px solid rgba(187, 247, 208, 0.9);
   color: #15803d;
   font-size: 12.5px;
@@ -2987,7 +3132,7 @@ function renderMarkdown(text) {
   font-weight: 700;
   padding: 1px 7px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.85);
+  background: #ffffff;
   border: 1px solid rgba(134, 239, 172, 0.6);
   color: #166534;
   letter-spacing: 0.2px;
@@ -2999,7 +3144,7 @@ function renderMarkdown(text) {
 }
 
 .task-created-btn:hover {
-  background: linear-gradient(135deg, #dcfce7 0%, #bae6fd 100%);
+  background: #dcfce7;
   border-color: #86efac;
   color: #14532d;
   transform: translateY(-1px);
@@ -3015,7 +3160,3 @@ function renderMarkdown(text) {
 }
 
 </style>
-
-
-
-

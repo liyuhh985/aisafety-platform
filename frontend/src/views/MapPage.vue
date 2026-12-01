@@ -199,7 +199,7 @@
                   class="item-type-badge"
                 >{{ cat.displayText }}</span>
               </div>
-              <span class="item-addr">📍 {{ item.district || '三明市辖区' }}</span>
+              <span class="item-addr">{{ item.district || '三明市辖区' }}</span>
             </div>
             <div class="item-tail">
               <button class="locate-btn" @click.stop="flyTo(item)">定位</button>
@@ -339,11 +339,14 @@ function setFilterCategory(catCode) {
 }
 
 // 动态载入高德地图 SDK
+const DEFAULT_AMAP_KEY = '48713a38a66a06df6b7e8759a3dce2a9'
+const DEFAULT_AMAP_SECURITY_CODE = 'c274a4620641cb3df2be0816472d461a'
+
 function loadAMap() {
   return new Promise((resolve, reject) => {
     if (window.AMap) return resolve(window.AMap)
-    const amapKey = (import.meta.env.VITE_AMAP_KEY || '').trim()
-    const amapSecurityCode = (import.meta.env.VITE_AMAP_SECURITY_CODE || '').trim()
+    const amapKey = (import.meta.env.VITE_AMAP_KEY || DEFAULT_AMAP_KEY || '').trim()
+    const amapSecurityCode = (import.meta.env.VITE_AMAP_SECURITY_CODE || DEFAULT_AMAP_SECURITY_CODE || '').trim()
     if (!amapKey) {
       reject(new Error('未配置 VITE_AMAP_KEY'))
       return
@@ -487,7 +490,7 @@ function showInfo(h) {
             ${categoryBadges}
           </div>
         </div>
-        <div style="font-size:12px; color:#64748b; margin-bottom:12px;">📍 ${district}</div>
+        <div style="font-size:12px; color:#64748b; margin-bottom:12px;">${district}</div>
         <div style="display:flex; justify-content:flex-end; padding-top:10px; border-top:1px solid #f1f5f9;">
           <button class="info-flow-btn" onclick="window.__handleMapDetail(${safeId})" style="background:#1a73e8; color:#fff;">
             查看工单详情
@@ -588,9 +591,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 9999px;
   box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.08);
@@ -688,7 +689,7 @@ onBeforeUnmount(() => {
   border-radius: 9999px;
   text-decoration: none;
   transition: all 0.2s;
-  box-shadow: 0 2px 8px rgba(26, 115, 232, 0.3);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3);
 }
 .task-link-pill:hover {
   background: #1557b0;
@@ -712,9 +713,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   padding: 6px 14px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 9999px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
@@ -750,9 +749,7 @@ onBeforeUnmount(() => {
   left: 20px;
   z-index: 1000;
   padding: 12px 16px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 18px;
   box-shadow: 0 8px 30px -4px rgba(0, 0, 0, 0.1);
@@ -883,7 +880,7 @@ onBeforeUnmount(() => {
   background: #ffffff;
   border-color: #1a73e8;
   color: #1a73e8;
-  box-shadow: 0 2px 6px rgba(26, 115, 232, 0.15);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.15);
 }
 .status-indicator {
   width: 6px;
@@ -940,9 +937,7 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   max-height: 420px;
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: #ffffff;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 24px 24px 0 0;
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.12);
@@ -1085,8 +1080,6 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   z-index: 2500;
   display: flex;
   align-items: center;

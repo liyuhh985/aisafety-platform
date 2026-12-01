@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <section class="carousel-section" :class="`accent-${accent}`">
     <div class="section-header">
       <div class="section-heading">
@@ -132,8 +132,6 @@ onUnmounted(() => {
   padding: 16px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 4px 18px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
   --section-accent: #38bdf8;
