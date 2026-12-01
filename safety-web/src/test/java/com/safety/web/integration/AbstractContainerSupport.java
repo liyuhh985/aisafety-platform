@@ -39,9 +39,12 @@ public abstract class AbstractContainerSupport {
     protected static final RabbitMQContainer RABBITMQ = new RabbitMQContainer(
             DockerImageName.parse("rabbitmq:3.13-management-alpine"));
 
+    private static final String REDIS_TEST_PASSWORD = "it-redis-pass";
+
     protected static final GenericContainer<?> REDIS = new GenericContainer<>(
             DockerImageName.parse("redis:7.2-alpine"))
-            .withExposedPorts(6379);
+            .withExposedPorts(6379)
+            .withCommand("redis-server", "--requirepass", REDIS_TEST_PASSWORD);
 
     static {
         MYSQL.start();
@@ -69,7 +72,7 @@ public abstract class AbstractContainerSupport {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("spring.data.redis.database", () -> "0");
-        registry.add("spring.data.redis.password", () -> "");
+        registry.add("spring.data.redis.password", () -> REDIS_TEST_PASSWORD);
 
         // JwtUtil 要求 secret >= 32 字节且禁止使用占位关键词
         registry.add("jwt.secret", () -> "0123456789abcdef0123456789abcdef0123456789abcdef");
