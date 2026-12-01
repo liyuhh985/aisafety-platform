@@ -197,7 +197,7 @@ onMounted(fetchReports)
   border-color: rgba(26, 115, 232, 0.4);
   color: #1a73e8;
   transform: translateX(-2px);
-  box-shadow: 0 4px 12px rgba(26, 115, 232, 0.08);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 .history-header {
   display: flex;
@@ -350,7 +350,6 @@ onMounted(fetchReports)
   border-radius: 6px;
   background: rgba(15, 23, 42, 0.75);
   color: #ffffff;
-  backdrop-filter: blur(6px);
 }
 
 .card-body {

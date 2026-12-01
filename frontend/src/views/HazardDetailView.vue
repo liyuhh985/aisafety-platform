@@ -1451,7 +1451,7 @@ onMounted(fetchHazardDetail)
 .btn-accept {
   background: #1a73e8;
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(26, 115, 232, 0.25);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.25);
 }
 .btn-reject-outline {
   background: #ffffff;
@@ -1608,7 +1608,6 @@ onMounted(fetchHazardDetail)
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;

@@ -14,7 +14,7 @@
     <BottomNav v-if="shouldShowBottomNav" />
 
     <!-- 桌面端大缩放友好提示温润微胶囊 (支持一键关闭并记住状态) -->
-    <div v-if="showZoomHint" class="desktop-zoom-hint-toast animate-bounce-subtle" role="status">
+    <div v-if="showZoomHint" class="desktop-zoom-hint-toast" role="status">
       <div class="hint-content">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2">
           <circle cx="11" cy="11" r="8"></circle>
@@ -125,12 +125,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: #ffffff;
   border: 1px solid rgba(37, 99, 235, 0.2);
   border-radius: 9999px;
-  box-shadow: 0 10px 30px -4px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(37, 99, 235, 0.08);
+  box-shadow: 0 10px 30px -4px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.08);
   font-size: 12.5px;
   color: #1e293b;
   pointer-events: auto;

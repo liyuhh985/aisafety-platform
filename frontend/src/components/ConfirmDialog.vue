@@ -66,8 +66,6 @@ function onCancel() {
   justify-content: center;
   padding: 20px;
   background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 .dialog-box {
   width: 100%;

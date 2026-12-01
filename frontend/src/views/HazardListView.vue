@@ -1991,7 +1991,7 @@ onMounted(() => {
   background: #eff6ff;
   border-color: #1a73e8;
   color: #1a73e8;
-  box-shadow: 0 1px 4px rgba(26, 115, 232, 0.12);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
 }
 
 .sub-chips {
@@ -2115,13 +2115,13 @@ onMounted(() => {
 }
 .hazard-card:hover {
   border-color: #93c5fd;
-  box-shadow: 0 8px 28px -4px rgba(26, 115, 232, 0.12);
+  box-shadow: 0 8px 28px -4px rgba(15, 23, 42, 0.12);
   transform: translateY(-2px);
 }
 .hazard-card.card-selected {
   border-color: #1a73e8;
   background: #f8fbff;
-  box-shadow: 0 4px 20px rgba(26, 115, 232, 0.15);
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.15);
 }
 .hazard-card.card-pending-review {
   border-left: 4px solid #f59e0b;
@@ -2315,7 +2315,7 @@ onMounted(() => {
 .btn-assign {
   background: #1a73e8;
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(26, 115, 232, 0.25);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
 }
 .btn-sub-assign {
   background: #eff6ff;
@@ -2460,7 +2460,6 @@ onMounted(() => {
   padding: 12px 24px;
   border-radius: 9999px;
   background: rgba(15, 23, 42, 0.92);
-  backdrop-filter: blur(16px);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.15);
   color: #ffffff;
 }
@@ -2545,7 +2544,6 @@ onMounted(() => {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2942,8 +2940,7 @@ onMounted(() => {
   justify-content: space-between;
   padding: 12px 18px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(12px);
+  background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.06);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
   margin-bottom: 18px;
@@ -2979,7 +2976,7 @@ onMounted(() => {
   background: #1a73e8;
   color: #ffffff;
   border-color: #1a73e8;
-  box-shadow: 0 3px 12px rgba(26, 115, 232, 0.25);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.25);
 }
 
 .switcher-pill-btn .pill-count {
@@ -3031,8 +3028,7 @@ onMounted(() => {
   text-align: center;
   padding: 44px 32px 40px;
   border-radius: 20px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.92) 100%);
-  backdrop-filter: blur(16px);
+  background: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(26, 115, 232, 0.12);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.03), 0 1px 3px rgba(0, 0, 0, 0.02);
   margin: 12px 0 32px;
@@ -3054,11 +3050,11 @@ onMounted(() => {
   width: 64px;
   height: 64px;
   border-radius: 20px;
-  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  background: #eff6ff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 16px rgba(26, 115, 232, 0.16);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16);
   position: relative;
   z-index: 2;
 }
@@ -3197,14 +3193,14 @@ onMounted(() => {
   font-weight: 600;
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(26, 115, 232, 0.3);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.3);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .btn-hall-primary:hover {
   background: #1557b0;
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(26, 115, 232, 0.38);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.38);
 }
 
 .btn-hall-secondary {
@@ -3411,7 +3407,7 @@ onMounted(() => {
 .handler-card:hover {
   transform: translateY(-1px);
   border-color: rgba(26, 115, 232, 0.35);
-  box-shadow: 0 8px 20px rgba(26, 115, 232, 0.08);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 .handler-card.selected {
   border-color: #1a73e8;
@@ -3425,11 +3421,11 @@ onMounted(() => {
   display: grid;
   place-items: center;
   border-radius: 13px;
-  background: linear-gradient(135deg, #1a73e8, #60a5fa);
+  background: #1a73e8;
   color: #ffffff;
   font-size: 15px;
   font-weight: 700;
-  box-shadow: 0 5px 12px rgba(26, 115, 232, 0.2);
+  box-shadow: 0 5px 12px rgba(15, 23, 42, 0.2);
 }
 .handler-copy {
   display: flex;
@@ -3705,8 +3701,7 @@ onMounted(() => {
   justify-content: space-around;
   padding: 12px 20px;
   margin-bottom: 16px;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(12px);
+  background: #ffffff;
   border: 1px solid rgba(226, 232, 240, 0.8);
   border-radius: 14px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
