@@ -4,12 +4,14 @@ import com.safety.pojo.entity.VectorSyncOutbox;
 import com.safety.service.mapper.VectorSyncOutboxMapper;
 import com.safety.service.service.VectorSyncOutboxService;
 import com.safety.web.SafetyApplication;
+import com.safety.web.service.VectorDeleteOutboxWorker;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,16 +34,25 @@ class OutboxFencingIT extends AbstractContainerSupport {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @MockBean
+    private VectorDeleteOutboxWorker vectorDeleteOutboxWorker;
+
     @Test
-    void f4StaleWorkerCannotOverwriteTaskAfterLeaseReclaim() {
+    void f4StaleWorkerCannotOverwriteTaskAfterLeaseReclaim() throws InterruptedException {
         long docId = 900101L;
         outboxService.enqueueDelete("tb_hazard_case", docId);
 
-        List<VectorSyncOutbox> batch = outboxService.findClaimable(20);
-        VectorSyncOutbox task = batch.stream()
-                .filter(t -> Long.valueOf(docId).equals(t.getDocId()))
-                .findFirst()
-                .orElseThrow();
+        // MySQL DATETIME 无毫秒精度，JVM 传入 >= 500ms 时会被四舍五入进位到下一整秒，短轮询越过该 1 秒边界
+        Optional<VectorSyncOutbox> found = Optional.empty();
+        for (int i = 0; i < 15 && found.isEmpty(); i++) {
+            found = outboxService.findClaimable(20).stream()
+                    .filter(t -> Long.valueOf(docId).equals(t.getDocId()))
+                    .findFirst();
+            if (found.isEmpty()) {
+                Thread.sleep(200);
+            }
+        }
+        VectorSyncOutbox task = found.orElseThrow();
         Long taskId = task.getId();
         assertEquals(0, task.getClaimVersion());
 
