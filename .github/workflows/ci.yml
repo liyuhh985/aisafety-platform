@@ -23,6 +23,9 @@ jobs:
       - name: Run Java unit tests (Surefire)
         run: mvn -B test
 
+      - name: Configure Docker API compatibility for Testcontainers
+        run: echo "api.version=1.44" >> ~/.docker-java.properties
+
       - name: Run Java Testcontainers integration tests (Failsafe)
         run: mvn -B verify
 
@@ -59,5 +62,9 @@ jobs:
           pip install -r requirements.txt python-dotenv json-repair pytest httpx
 
       - name: Run deterministic offline pytest suite
-        # 跳过强依赖私有远端 MySQL (106.53.219.214) 的 test_memory_store.py，避免公网 Runner 假红
+        # 跳过强依赖私有远端 MySQL (106.53.219.214) 的 test_memory_store.py，避免公网 Runner 假红；
+        # 仅注入哑 API Key 供纯离线初始化检查（不触发外网请求）
+        env:
+          OPENDESIGN_API_KEY: "ci-dummy-opendesign-key"
+          MIMO_API_KEY: "ci-dummy-mimo-key"
         run: python -m pytest -q --ignore=tests/test_memory_store.py
