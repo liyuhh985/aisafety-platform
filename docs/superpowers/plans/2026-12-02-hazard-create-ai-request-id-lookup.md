@@ -560,7 +560,7 @@ Expected: 提交成功，工作树干净。
 - Consumes: 契约、计划、变更文件清单、RED/GREEN 日志、全量测试结果。
 - Produces: Ready/Not Ready 结论、关键失败、验收项逐条检查和证据路径。
 
-- [ ] **Step 1: 获取审查范围**
+- [x] **Step 1: 获取审查范围**
 
 ```powershell
 $base = git rev-parse a0cffa1
@@ -571,7 +571,7 @@ git diff --name-status $base $head
 
 Expected: 变更只包含契约、计划、独立回查 Bean、`HazardServiceImpl`、三处构造签名适配测试、并发 IT 和证据文档。
 
-- [ ] **Step 2: 交给只读验证子代理**
+- [x] **Step 2: 交给只读验证子代理**
 
 只读验证子代理必须检查：
 
@@ -582,11 +582,11 @@ Expected: 变更只包含契约、计划、独立回查 Bean、`HazardServiceImp
 - RED 是否因目标 bug 失败，GREEN 是否 5 次通过，全量构建是否通过。
 - 是否误改无关文件或把锁生命周期问题混入本次提交。
 
-- [ ] **Step 3: 处理审查结论**
+- [x] **Step 3: 处理审查结论**
 
 Critical/Important 问题必须修复后重跑对应验证；只有审查结论为 Ready，且所有验收项有证据，才进入最终交付。
 
-- [ ] **Step 4: 最终状态检查**
+- [x] **Step 4: 最终状态检查**
 
 ```powershell
 git status --short --branch
