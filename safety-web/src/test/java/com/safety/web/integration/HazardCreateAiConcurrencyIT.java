@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 @SpringBootTest(classes = SafetyApplication.class)
 @Import(HazardCreateAiConcurrencyIT.MapperReadBarrierConfiguration.class)
@@ -43,6 +44,12 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
     @RepeatedTest(5)
     void concurrentCreateAiReturnsWinnerAfterBothInitialReadsMiss() throws Exception {
         String requestId = "req-it-ai-concurrent-" + UUID.randomUUID().toString().substring(0, 8);
+        Integer existingRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM tb_hazard WHERE request_id = ?",
+                Integer.class,
+                requestId);
+        assertEquals(0, existingRows,
+                "requestId must be unused before the concurrency test");
         MapperReadBarrier.configure(requestId);
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -123,7 +130,8 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
             matchingReads.set(0);
         }
 
-        static void awaitAfterMatchingRead(Method method, Object[] args) throws Exception {
+        static void awaitAfterMatchingRead(Method method, Object[] args, Object result)
+                throws Exception {
             String expectedRequestId = requestId;
             CyclicBarrier barrier = bothReadsCompleted;
             if (expectedRequestId == null || barrier == null
@@ -133,6 +141,8 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
                 return;
             }
             if (matchingReads.incrementAndGet() <= 2) {
+                assertNull(result,
+                        "both initial requestId lookups must miss before any insert");
                 barrier.await(10, TimeUnit.SECONDS);
             }
         }
@@ -157,7 +167,7 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
             } catch (InvocationTargetException e) {
                 throw e.getCause();
             }
-            MapperReadBarrier.awaitAfterMatchingRead(method, args);
+            MapperReadBarrier.awaitAfterMatchingRead(method, args, result);
             return result;
         }
     }
