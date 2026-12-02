@@ -15,7 +15,7 @@
 - 次日只复测受检异常 rollbackFor 与清理任务对账状态映射。
 - GitHub Actions 双栈 CI 与 Testcontainers（MySQL 8 / RabbitMQ 3.13 / Redis 7）集成测试套件（F1～F4）已提交推送（`51cf3f3` / `1fde750` / `281f292`），并在 GitHub Actions Run `#46585157668` 双作业全绿通过（`python-ci`: `1110 passed, 3 skipped, 6 subtests passed`；`java-ci`: `188` 单测 + `4` 项真容器 `*IT` 全通过，`BUILD SUCCESS`；报告：`.workflow/evidence/2026-12-01-ci-testcontainers-report.md`）。
 - 2026-12-02 ai-module 供应商/端点级轻量熔断与 Failover 已完成，分支 `codex/provider-resilience`，提交 `15cb964` / `f9dfe0d` / `3b519aa`；全量 `1158 passed, 3 skipped, 6 subtests passed`，最终只读审查为 Ready（报告：`.workflow/evidence/2026-12-01-provider-resilience-report.md`）。
-- 2026-12-02 AI 建单 requestId 唯一冲突回查边界已修复：`createAi` 通过独立 `HazardRequestIdLookup` 的 `REQUIRES_NEW` 事务读取已提交记录；分支 `codex/hazard-create-ai-idempotency`，提交 `92009a4` / `d4c4b84` / `f639da0` / `a769d9d` / `1c94e2f` / `97a16cd`；GitHub Actions Run `46908098110` 与最终文档 HEAD Run `46909364577` 均双作业全绿（Java 188 单测 + 9 项真容器 IT，Python `1158 passed, 3 skipped, 6 subtests passed`；报告：`.workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-report.md`）。
+- 2026-12-02 AI 建单 requestId 唯一冲突回查边界已修复：`createAi` 通过独立 `HazardRequestIdLookup` 的 `REQUIRES_NEW` 事务读取已提交记录；分支 `codex/hazard-create-ai-idempotency`，提交 `92009a4` / `d4c4b84` / `f639da0` / `a769d9d` / `1c94e2f` / `97a16cd`；GitHub Actions Run `46908098110` 与收尾文档 Runs `46909364577` / `46910444858` 均双作业全绿（Java 188 单测 + 9 项真容器 IT，Python `1158 passed, 3 skipped, 6 subtests passed`；报告：`.workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-report.md`）。
 
 ## 正在处理
 

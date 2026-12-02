@@ -24,4 +24,4 @@
 - 原因：原 RR 事务的 consistent read 可能继续返回首次快照中的 `null`；原 MyBatis Session 也不能提供跨事务可见性。
 - 放弃的选项：全局切换 READ_COMMITTED、同事务 `FOR UPDATE`、依赖 MQ 重试兜底。
 - 影响范围：仅 AI 建单冲突回查路径；外层 RR、MQ 协议和唯一索引保持不变。
-- 后续复核条件：真实并发 `*IT`、全量单测和全部容器 IT 全绿；GitHub Actions Run `46908098110` 与最终文档 HEAD Run `46909364577` 均已满足。
+- 后续复核条件：真实并发 `*IT`、全量单测和全部容器 IT 全绿；GitHub Actions Run `46908098110` 与收尾文档 Runs `46909364577` / `46910444858` 均已满足。
