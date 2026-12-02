@@ -1,6 +1,6 @@
 # Provider Resilience Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add endpoint-level circuit breaking, graded errors, jittered retry, pre-first-token failover for LLM and vision calls without changing Java, SSE, or graph contracts.
 
@@ -26,32 +26,33 @@
 - Test: `ai-module/tests/test_provider_resilience.py`
 
 **Interfaces:**
-- Produces: `EndpointKey`, `CircuitState`, `CallDisposition`, `EndpointCircuitBreaker`, `CircuitBreakerRegistry`, `classify_exception`, `retry_after_seconds`, `calculate_backoff`, `get_circuit_breaker_registry`.
+- Produces: `EndpointKey`, `CircuitState`, `CallDisposition`, `CircuitPermit`, `EndpointCircuitBreaker`, `CircuitBreakerRegistry`, `classify_exception`, `retry_after_seconds`, `calculate_backoff`, `get_circuit_breaker_registry`.
 - Consumes: `requests.RequestException`, `core.cancellation.StreamCancelled`, `core.trace.get_trace_id`.
 
-- [ ] **Step 1: Write failing core tests**
+- [x] **Step 1: Write failing core tests**
 
 ```python
 def test_breaker_opens_after_failure_rate_threshold(fake_clock):
     breaker = EndpointCircuitBreaker(clock=fake_clock, minimum_calls=5, window_size=20)
     for _ in range(5):
-        assert breaker.allow_request()
-        breaker.record_failure()
+        permit = breaker.acquire_request()
+        assert permit is not None
+        breaker.record_failure(permit)
     assert breaker.state == CircuitState.OPEN
 ```
 
 Add tests for slow-rate opening, ignored outcomes, auth force-open, fake-clock cooldown/half-open recovery/failure, forced probe selection, Retry-After cap, and full/equal jitter with deterministic random functions.
 
-- [ ] **Step 2: Run tests to verify RED**
+- [x] **Step 2: Run tests to verify RED**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py -k 'breaker or backoff'`
 Expected: import failure because `core.provider_resilience` does not exist.
 
-- [ ] **Step 3: Implement the core state machine and helpers**
+- [x] **Step 3: Implement the core state machine and helpers**
 
 Implement a lock-protected deque window, state transitions, half-open probe accounting, ignored outcomes, structured logs, registry isolation, forced probe selection, request exception grading, and capped jittered backoff.
 
-- [ ] **Step 4: Run tests to verify GREEN**
+- [x] **Step 4: Run tests to verify GREEN**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py -k 'breaker or backoff'`
 Expected: PASS.
@@ -66,7 +67,7 @@ Expected: PASS.
 **Interfaces:**
 - Produces: `LLM_CIRCUIT_BREAKER_ENABLED`, window/minimum/rate/slow/cooldown/half-open settings, jitter settings, vision retry/fallback settings.
 
-- [ ] **Step 1: Write failing configuration test**
+- [x] **Step 1: Write failing configuration test**
 
 ```python
 def test_resilience_config_has_safe_defaults(monkeypatch):
@@ -75,16 +76,16 @@ def test_resilience_config_has_safe_defaults(monkeypatch):
     assert config.LLM_CIRCUIT_BREAKER_SLOW_CALL_SECONDS == 15.0
 ```
 
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py::test_resilience_config_has_safe_defaults`
 Expected: FAIL with missing attribute.
 
-- [ ] **Step 3: Add environment-backed defaults**
+- [x] **Step 3: Add environment-backed defaults**
 
 Add safe defaults and validation using existing `_env_bool` conventions; document them in `.env.example`.
 
-- [ ] **Step 4: Run test to verify GREEN**
+- [x] **Step 4: Run test to verify GREEN**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py::test_resilience_config_has_safe_defaults`
 Expected: PASS.
@@ -99,7 +100,7 @@ Expected: PASS.
 - Consumes: registry decision/record APIs and config settings.
 - Produces: skips for OPEN endpoints, auth endpoint jump, TTFT slow recording, all-open forced probe, and emitted-stream stop guard.
 
-- [ ] **Step 1: Write failing integration tests**
+- [x] **Step 1: Write failing integration tests**
 
 ```python
 def test_auth_error_skips_primary_retry_and_uses_fallback(...):
@@ -115,16 +116,16 @@ def test_emitted_stream_error_does_not_replay(...):
 
 Add fake-clock TTFT slow-call, OPEN skip, transient retry/failover, 400/422 ignore, and all-open forced-probe tests.
 
-- [ ] **Step 2: Run tests to verify RED**
+- [x] **Step 2: Run tests to verify RED**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py -k 'agent or stream'`
 Expected: FAIL because Agent does not consult the registry.
 
-- [ ] **Step 3: Integrate registry decisions and result recording**
+- [x] **Step 3: Integrate registry decisions and result recording**
 
 Keep `_attempt_plan` and outer loops. Add per-attempt permit selection, safe endpoint skipping, auth direct jump, classified retry/backoff, total/TTFT latency recording, and trace-linked structured logs.
 
-- [ ] **Step 4: Run tests to verify GREEN**
+- [x] **Step 4: Run tests to verify GREEN**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py -k 'agent or stream'`
 Expected: PASS.
@@ -139,7 +140,7 @@ Expected: PASS.
 - Produces: `VisionClient(provider=None, fallback_providers=None, circuit_registry=None, clock=..., sleep_fn=...)`.
 - Consumes: same resilience registry and provider `_PROVIDERS` table.
 
-- [ ] **Step 1: Write failing vision tests**
+- [x] **Step 1: Write failing vision tests**
 
 ```python
 def test_vision_402_opens_primary_and_fails_over(...):
@@ -151,16 +152,16 @@ def test_vision_402_opens_primary_and_fails_over(...):
 
 Add transient retry then failover and both-provider failure tests. Disable cache in tests.
 
-- [ ] **Step 2: Run tests to verify RED**
+- [x] **Step 2: Run tests to verify RED**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py -k 'vision'`
 Expected: FAIL because VisionClient has no fallback/resilience behavior.
 
-- [ ] **Step 3: Implement provider-chain resilience**
+- [x] **Step 3: Implement provider-chain resilience**
 
 Validate primary and usable fallbacks, encode once, loop providers with per-provider retries, consult the shared registry, honor auth/transient classification, cache per model, and raise the final failure when every provider fails.
 
-- [ ] **Step 4: Run tests to verify GREEN**
+- [x] **Step 4: Run tests to verify GREEN**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py -k 'vision'`
 Expected: PASS.
@@ -171,25 +172,25 @@ Expected: PASS.
 - Create: `.workflow/evidence/2026-12-01-provider-resilience-report.md`
 - Modify: `.workflow/project-status.md`, `.workflow/decisions.md`
 
-- [ ] **Step 1: Run focused suite**
+- [x] **Step 1: Run focused suite**
 
 Run: `python -m pytest -q tests/test_provider_resilience.py tests/test_model_slots.py tests/test_semantic_verifier.py`
 Expected: PASS.
 
-- [ ] **Step 2: Run CI-equivalent suite**
+- [x] **Step 2: Run CI-equivalent suite**
 
 Run in `ai-module/` with dummy keys: `python -m pytest -q --ignore=tests/test_memory_store.py`
 Expected: PASS with zero failures.
 
-- [ ] **Step 3: Check red-line scope**
+- [x] **Step 3: Check red-line scope**
 
 Run: `git diff --name-only`
 Expected: no Java, `server.py`, or `assistant_graph.py` changes.
 
-- [ ] **Step 4: Read-only verification subagent**
+- [x] **Step 4: Read-only verification subagent**
 
 Provide contract, changed files, and commands. Require conclusion, exit codes, failures, acceptance checks, and evidence paths.
 
-- [ ] **Step 5: Completion report and status update**
+- [x] **Step 5: Completion report and status update**
 
 Record implementation, commands, results, residual risks, next action, and update project state.

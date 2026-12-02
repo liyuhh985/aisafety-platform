@@ -7,15 +7,15 @@
 
 ## 验收标准
 
-- [ ] `EndpointCircuitBreaker` 按 `(base_url, model)` 隔离，具备 `CLOSED/OPEN/HALF_OPEN`、COUNT_BASED 窗口、最低样本数、失败率/慢调用率双阈值、半开限量探针和线程安全。
-- [ ] 400/422/StreamCancelled 不计失败且不触发重试；401/402/403 立即打开当前端点并跳到备用；408/429/5xx/Timeout/ConnectionError 可退避重试。
-- [ ] 退避使用指数上限 + Equal/Full Jitter，并优先采纳数字型 `Retry-After`，测试不依赖真实睡眠。
-- [ ] 全部候选端点 OPEN 时可选择最早冷却端点或主端点执行一次有日志的强制探针，避免永久假死。
-- [ ] 流式 LLM 在 `emitted=False` 时允许重试/Failover；一旦 `emitted=True` 后断流，只记录结果并终止，不重放、不切换备用。
-- [ ] `VisionClient` 兼容 `VisionClient("opendesign")`，支持可选/按配置的 fallback 链，并对主备使用同一熔断注册表。
-- [ ] 新增环境变量默认值可在无 `.env`、无外部网络时直接 import。
-- [ ] 新测试覆盖指定场景，并通过 `OPENDESIGN_API_KEY=ci-dummy MIMO_API_KEY=ci-dummy python -m pytest -q --ignore=tests/test_memory_store.py`。
-- [ ] 不修改 `server.py` SSE 契约、`assistant_graph.py` 20 节点结构、interrupt/checkpoint、recursion_limit 或任何 Java 文件。
+- [x] `EndpointCircuitBreaker` 按 `(base_url, model)` 隔离，具备 `CLOSED/OPEN/HALF_OPEN`、COUNT_BASED 窗口、最低样本数、失败率/慢调用率双阈值、半开限量探针和线程安全。
+- [x] 400/422/StreamCancelled 不计失败且不触发重试；401/402/403 立即打开当前端点并跳到备用；408/429/5xx/Timeout/ConnectionError 可退避重试。
+- [x] 退避使用指数上限 + Equal/Full Jitter，并优先采纳数字型 `Retry-After`，测试不依赖真实睡眠。
+- [x] 全部候选端点 OPEN 时可选择最早冷却端点或主端点执行一次有日志的强制探针，避免永久假死。
+- [x] 流式 LLM 在 `emitted=False` 时允许重试/Failover；一旦 `emitted=True` 后断流，只记录结果并终止，不重放、不切换备用。
+- [x] `VisionClient` 兼容 `VisionClient("opendesign")`，支持可选/按配置的 fallback 链，并对主备使用同一熔断注册表。
+- [x] 新增环境变量默认值可在无 `.env`、无外部网络时直接 import。
+- [x] 新测试覆盖指定场景，并通过 `OPENDESIGN_API_KEY=ci-dummy MIMO_API_KEY=ci-dummy python -m pytest -q --ignore=tests/test_memory_store.py`。
+- [x] 不修改 `server.py` SSE 契约、`assistant_graph.py` 20 节点结构、interrupt/checkpoint、recursion_limit 或任何 Java 文件。
 
 ## 本次不做什么
 
