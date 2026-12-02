@@ -45,8 +45,8 @@
 
 ## 未完成或后续
 
-- 当前分支尚未推送 GitHub，因此本次没有新的远端 CI Run；本地已按 CI 口径全量通过。
-- MIMO 当前欠费，真实供应商 Failover 未做线上 smoke。待额度恢复后，使用一条受控请求验证 OpenDesign → MIMO 实际链路；在此之前以 Mock 与 CI dummy 证据为准。
+- 分支已推送 GitHub；Run `46882311753` 的 `python-ci`、`java-ci` 均已通过。CI 证据：`.workflow/evidence/2026-12-02-provider-resilience-ci-run-46882311753.md`。
+- MIMO 当前欠费，真实供应商 Failover 无法在本次执行线上 smoke；这不是代码阻塞项。额度恢复后可再执行一条受控请求确认实际链路。
 - 熔断状态为进程内共享，不在多 worker/多副本间同步；这是本次契约边界，后续若需要跨进程一致性再单独立项。
 - 默认参数（窗口 20、最小样本 5、慢调用 15s、冷却 30s）尚未用生产峰值流量调参。
 
