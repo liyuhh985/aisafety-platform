@@ -351,9 +351,23 @@ class Agent:
                 continue
             finally:
                 if cancellation and close:
-                    cancellation.unregister(close)
+                    try:
+                        cancellation.unregister(close)
+                    except Exception as cleanup_error:
+                        structured_log(
+                            "provider_cleanup_error", level=logging.WARNING,
+                            endpoint=endpoint.base_url, model=endpoint.model,
+                            stage="unregister", error=str(cleanup_error),
+                        )
                 if resp is not None:
-                    resp.close()
+                    try:
+                        resp.close()
+                    except Exception as cleanup_error:
+                        structured_log(
+                            "provider_cleanup_error", level=logging.WARNING,
+                            endpoint=endpoint.base_url, model=endpoint.model,
+                            stage="close", error=str(cleanup_error),
+                        )
                 if not permit_resolved:
                     self._circuit_registry.record_failure(
                         permit, reason="unhandled_stream_exception",
@@ -562,9 +576,23 @@ class Agent:
                 continue
             finally:
                 if cancellation and close:
-                    cancellation.unregister(close)
+                    try:
+                        cancellation.unregister(close)
+                    except Exception as cleanup_error:
+                        structured_log(
+                            "provider_cleanup_error", level=logging.WARNING,
+                            endpoint=endpoint.base_url, model=endpoint.model,
+                            stage="unregister", error=str(cleanup_error),
+                        )
                 if resp is not None:
-                    resp.close()
+                    try:
+                        resp.close()
+                    except Exception as cleanup_error:
+                        structured_log(
+                            "provider_cleanup_error", level=logging.WARNING,
+                            endpoint=endpoint.base_url, model=endpoint.model,
+                            stage="close", error=str(cleanup_error),
+                        )
                 if not permit_resolved:
                     self._circuit_registry.record_failure(
                         permit, reason="unhandled_exception",

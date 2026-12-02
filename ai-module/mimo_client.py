@@ -403,7 +403,14 @@ class VisionClient:
                 current_permit = None
             finally:
                 if resp is not None:
-                    resp.close()
+                    try:
+                        resp.close()
+                    except Exception as cleanup_error:
+                        structured_log(
+                            "provider_cleanup_error", level=logging.WARNING,
+                            endpoint=endpoint.base_url, model=endpoint.model,
+                            stage="close", error=str(cleanup_error),
+                        )
                 if not permit_resolved:
                     self._circuit_registry.record_failure(
                         current_permit, reason="unhandled_exception",
