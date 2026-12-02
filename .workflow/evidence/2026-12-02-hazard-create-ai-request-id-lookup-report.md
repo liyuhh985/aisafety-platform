@@ -46,6 +46,7 @@
 | 本机 Java 单测 | `mvn -B test` 退出码 0；51 个 Surefire XML 合计 188 tests、0 failures、0 errors | 本地 Maven 输出与 `target/surefire-reports` |
 | 真实容器 GREEN | Java 单测 `BUILD SUCCESS`；Failsafe 9 tests、0 failures、0 errors；新增并发 IT 5/5 通过 | GitHub Actions Run `46908098110`；日志：`.workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-green.log` |
 | Python 回归 | `1158 passed, 3 skipped, 6 subtests passed` | GitHub Actions Run `46908098110` |
+| 最终文档 HEAD CI | 双作业绿色 | GitHub Actions Run `46909364577` |
 | 差异检查 | `git diff --check` 退出码 0 | 本分支 `a0cffa1..1c94e2f` |
 
 - RED 日志 SHA256：`8DE669CEF43C07A74F8BA11E3AD34A0078CBD3845A25DF2846C93A01606A89C7`
@@ -56,7 +57,8 @@
 
 - 第一轮只读审查未发现生产代码或测试执行缺陷；结论为 Not Ready，唯一阻塞是报告、项目状态和决定记录尚未提交，工作树不干净。
 - 第一轮建议的测试加固已落地：测试预查数据库为空，并在并发屏障内直接断言两次首次查询均为 `null`。
-- 第二轮只读复检将在上述证据提交后执行，结论写入最终状态。
+- 第二轮只读复检结论：Ready。上一轮唯一阻塞已关闭，工作树干净；测试加固有效，未引入假绿路径，未发现新的 Critical/Important 问题。
+- 第二轮审查确认代码/测试 CI Run `46908098110` 与最终文档 HEAD CI Run `46909364577` 均为双作业绿色。
 
 ## 范围检查
 
