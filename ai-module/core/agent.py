@@ -1,7 +1,8 @@
 """Base Agent — 工具调用循环 + SSE 流式输出。"""
 import json
+import logging
 import time
-from typing import Generator, Optional
+from typing import Callable, Generator, Optional
 
 import requests
 
@@ -15,8 +16,20 @@ from config import (
     SMALL_MODEL,
     LLM_RETRY_PER_ENDPOINT,
     LLM_RETRY_BACKOFF_SECONDS,
+    LLM_RETRY_BACKOFF_MAX_SECONDS,
+    LLM_RETRY_JITTER,
 )
 from .cancellation import CancellationToken, StreamCancelled
+from .provider_resilience import (
+    CircuitBreakerRegistry,
+    EndpointKey,
+    ErrorKind,
+    calculate_backoff,
+    classify_exception,
+    get_circuit_breaker_registry,
+    retry_after_seconds,
+    structured_log,
+)
 
 
 _SMALL_AGENT_NAMES = {
@@ -29,12 +42,7 @@ _SMALL_AGENT_NAMES = {
 
 def _is_transient(exc) -> bool:
     """只有瞬时错误才值得重试：400/401/403 这类重试多少次结果都一样。"""
-    if isinstance(exc, requests.Timeout):
-        return True
-    if isinstance(exc, requests.HTTPError):
-        code = exc.response.status_code if exc.response is not None else 0
-        return code in (408, 409, 425, 429, 500, 502, 503, 504)
-    return isinstance(exc, requests.RequestException)   # 连接被切 / ChunkedEncodingError
+    return classify_exception(exc) == ErrorKind.TRANSIENT
 
 
 class Agent:
@@ -53,6 +61,9 @@ class Agent:
         temperature: float = 0.3,
         use_configured_slot: bool = True,
         allow_fallback: bool = True,
+        circuit_registry: CircuitBreakerRegistry | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ):
         self.name = name
         self.system_prompt = system_prompt
@@ -66,6 +77,9 @@ class Agent:
         self.use_configured_slot = bool(use_configured_slot)
         self.allow_fallback = bool(allow_fallback)
         self._tool_map = {t.name: t for t in tools}
+        self._circuit_registry = circuit_registry or get_circuit_breaker_registry()
+        self._clock = clock
+        self._sleep = sleep_fn
 
     # ====== 非流式执行 ======
 
@@ -195,16 +209,23 @@ class Agent:
                                 cancellation: CancellationToken = None) -> Generator[tuple, None, None]:
         """流式调用 LLM，逐 token yield ('chunk', text)。
 
-        降级取舍：只在「一个 token 都还没吐出去」时才重试/换端点 —— 已经吐出正文后
-        重试会重复内容，宁可中断报错。只读 delta["content"]，所以推理模型的
-        reasoning_content 不会被当成正文写进报告。
+        铁律：只有首 Token 前才允许重试/换端点。一旦 emitted=True 后断流，
+        只记录熔断结果并终止，绝不重放、绝不切换备用重复吐字。
         """
         plan = self._attempt_plan()
         i = 0
         while i < len(plan):
+            selected = self._select_permitted_plan_index(plan, i)
+            if selected is None:
+                structured_log(
+                    "provider_chain_unavailable", level=logging.ERROR,
+                    reason="all_candidates_open", attempts=len(plan),
+                )
+                yield ("error", "模型端点全部处于熔断状态，且无可用探针")
+                return
+            i = selected
             base, key, model, effort, attempt = plan[i]
-            if attempt:
-                time.sleep(LLM_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
+            endpoint = self._plan_key(plan[i])
             if cancellation:
                 cancellation.throw_if_cancelled()
             payload = self._build_payload(messages, stream=True)
@@ -212,6 +233,8 @@ class Agent:
             if effort:
                 payload["effort"] = effort
             emitted = False
+            ttft = None
+            started_at = self._clock()
             resp = None
             close = None
             try:
@@ -236,29 +259,83 @@ class Agent:
                             chunk = json.loads(data)
                             delta = chunk["choices"][0].get("delta", {})
                             if "content" in delta and delta["content"]:
+                                if ttft is None:
+                                    ttft = self._clock() - started_at
                                 emitted = True
                                 yield ("chunk", delta["content"])
                         except (json.JSONDecodeError, KeyError, IndexError):
                             continue
+                self._circuit_registry.record_success(
+                    endpoint,
+                    ttft if ttft is not None else self._clock() - started_at,
+                )
                 return
             except StreamCancelled:
+                self._circuit_registry.record_ignored(endpoint)
                 raise
             except requests.RequestException as e:
                 if cancellation and cancellation.is_cancelled():
+                    self._circuit_registry.record_ignored(endpoint)
                     raise StreamCancelled() from e
-                j = i + 1
-                if not _is_transient(e):
-                    while j < len(plan) and (plan[j][0], plan[j][2]) == (base, model):
-                        j += 1
-                if emitted or j >= len(plan):
-                    print(f"[ERROR] {self.name} 流式调用失败: {e}")
+                disposition = classify_exception(e)
+                if disposition == ErrorKind.IGNORED:
+                    self._circuit_registry.record_ignored(endpoint)
+                    structured_log(
+                        "provider_call_ignored", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model,
+                        reason="non_retryable_stream_error", error=str(e), emitted=emitted,
+                    )
+                    yield ("error", f"[流式中断: {e}]")
+                    return
+                if disposition == ErrorKind.AUTH:
+                    self._circuit_registry.force_open(endpoint, reason="auth_or_balance")
+                    structured_log(
+                        "provider_failover", level=logging.WARNING,
+                        reason="auth_or_balance", endpoint=endpoint.base_url,
+                        model=endpoint.model, error=str(e),
+                    )
+                    j = self._next_endpoint_index(plan, i)
+                else:
+                    self._circuit_registry.record_failure(endpoint, reason=str(e))
+                    if attempt + 1 < max(1, int(LLM_RETRY_PER_ENDPOINT)):
+                        j = i + 1
+                    else:
+                        j = self._next_endpoint_index(plan, i)
+
+                if emitted:
+                    structured_log(
+                        "provider_stream_interrupted_after_emit", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model,
+                        reason="no_retry_after_first_token", error=str(e),
+                    )
+                    yield ("error", f"[流式中断: {e}]")
+                    return
+                if j >= len(plan):
+                    structured_log(
+                        "provider_chain_exhausted", level=logging.ERROR,
+                        endpoint=endpoint.base_url, model=endpoint.model, error=str(e),
+                    )
                     yield ("error", f"[流式中断: {e}]")
                     return
                 nxt = plan[j]
-                if (nxt[0], nxt[2]) != (base, model):
-                    print(f"[FALLBACK] {model} -> {nxt[2]} err={e}")
+                if self._plan_key(nxt) == endpoint:
+                    delay = self._retry_delay(e, nxt[4])
+                    structured_log(
+                        "provider_retry", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model,
+                        attempt=nxt[4] + 1, delay_seconds=delay, error=str(e),
+                    )
+                    if delay > 0:
+                        if cancellation:
+                            cancellation.throw_if_cancelled()
+                        self._sleep(delay)
                 else:
-                    print(f"[RETRY] {model} 第 {nxt[4] + 1}/{LLM_RETRY_PER_ENDPOINT} 次 err={e}")
+                    structured_log(
+                        "provider_failover", level=logging.WARNING,
+                        reason="transient_exhausted", from_endpoint=endpoint.base_url,
+                        from_model=endpoint.model, to_endpoint=self._plan_key(nxt).base_url,
+                        to_model=self._plan_key(nxt).model, error=str(e),
+                    )
                 i = j
                 continue
             finally:
@@ -266,7 +343,6 @@ class Agent:
                     cancellation.unregister(close)
                 if resp is not None:
                     resp.close()
-
     def _llm_endpoints(self) -> list:
         """Respect dedicated endpoints, with global fallback only when opted in."""
         if self.use_configured_slot:
@@ -297,17 +373,83 @@ class Agent:
                 plan.append((base, key, model, effort, attempt))
         return plan
 
+    @staticmethod
+    def _plan_key(entry) -> EndpointKey:
+        return EndpointKey(entry[0], entry[2])
+
+    def _select_permitted_plan_index(self, plan: list, start: int):
+        """Pick the first candidate whose breaker permits, or force one all-OPEN probe."""
+        seen: set[EndpointKey] = set()
+        candidates: list[EndpointKey] = []
+        first_index: dict[EndpointKey, int] = {}
+        for index in range(start, len(plan)):
+            key = self._plan_key(plan[index])
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(key)
+            first_index[key] = index
+            if self._circuit_registry.allow_request(key):
+                if index != start:
+                    structured_log(
+                        "provider_failover",
+                        reason="circuit_open_or_unavailable",
+                        from_endpoint=self._plan_key(plan[start]).base_url,
+                        from_model=self._plan_key(plan[start]).model,
+                        to_endpoint=key.base_url,
+                        to_model=key.model,
+                    )
+                return index
+
+        forced = self._circuit_registry.forced_probe(candidates)
+        if forced is None:
+            return None
+        selected = first_index[forced]
+        structured_log(
+            "provider_failover",
+            level=logging.WARNING,
+            reason="all_candidates_open_forced_probe",
+            from_endpoint=self._plan_key(plan[start]).base_url,
+            from_model=self._plan_key(plan[start]).model,
+            to_endpoint=forced.base_url,
+            to_model=forced.model,
+        )
+        return selected
+
+    def _next_endpoint_index(self, plan: list, current: int) -> int:
+        current_key = self._plan_key(plan[current])
+        index = current + 1
+        while index < len(plan) and self._plan_key(plan[index]) == current_key:
+            index += 1
+        return index
+
+    def _retry_delay(self, exc, next_attempt: int) -> float:
+        return calculate_backoff(
+            next_attempt,
+            base_seconds=LLM_RETRY_BACKOFF_SECONDS,
+            max_seconds=LLM_RETRY_BACKOFF_MAX_SECONDS,
+            retry_after=retry_after_seconds(exc),
+            jitter=LLM_RETRY_JITTER,
+        )
+
     def _call_llm(self, messages: list,
                   cancellation: CancellationToken = None,
                   required_tool: bool = False) -> dict:
-        """非流式调用 LLM：主端点重试 -> 备用模型 -> 跨供应商降级。"""
+        """非流式调用 LLM：端点级放行 -> 重试 -> 备用模型 -> 跨供应商降级。"""
         plan = self._attempt_plan()
         last_err = None
         i = 0
         while i < len(plan):
+            selected = self._select_permitted_plan_index(plan, i)
+            if selected is None:
+                structured_log(
+                    "provider_chain_unavailable", level=logging.ERROR,
+                    reason="all_candidates_open", attempts=len(plan),
+                )
+                break
+            i = selected
             base, key, model, effort, attempt = plan[i]
-            if attempt:
-                time.sleep(LLM_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
+            endpoint = self._plan_key(plan[i])
             if cancellation:
                 cancellation.throw_if_cancelled()
             payload = self._build_payload(messages, stream=False, required_tool=required_tool)
@@ -316,6 +458,7 @@ class Agent:
                 payload["effort"] = effort
             resp = None
             close = None
+            started_at = self._clock()
             try:
                 resp = requests.post(
                     f"{base}/chat/completions",
@@ -327,26 +470,66 @@ class Agent:
                     cancellation.register(close)
                     cancellation.throw_if_cancelled()
                 resp.raise_for_status()
-                return resp.json()["choices"][0]["message"]
+                message = resp.json()["choices"][0]["message"]
+                self._circuit_registry.record_success(endpoint, self._clock() - started_at)
+                return message
             except StreamCancelled:
+                self._circuit_registry.record_ignored(endpoint)
                 raise
             except requests.RequestException as e:
                 last_err = e
                 if cancellation and cancellation.is_cancelled():
+                    self._circuit_registry.record_ignored(endpoint)
                     raise StreamCancelled() from e
-                j = i + 1
-                if not _is_transient(e):
-                    # 非瞬时：跳过本端点剩下的重试，直接看下一个端点
-                    while j < len(plan) and (plan[j][0], plan[j][2]) == (base, model):
-                        j += 1
+                disposition = classify_exception(e)
+                if disposition == ErrorKind.IGNORED:
+                    self._circuit_registry.record_ignored(endpoint)
+                    structured_log(
+                        "provider_call_ignored", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model,
+                        reason="non_retryable_error", error=str(e),
+                    )
+                    return {"content": f"调用失败: {e}"}
+                if disposition == ErrorKind.AUTH:
+                    self._circuit_registry.force_open(endpoint, reason="auth_or_balance")
+                    structured_log(
+                        "provider_failover", level=logging.WARNING,
+                        reason="auth_or_balance", endpoint=endpoint.base_url,
+                        model=endpoint.model, error=str(e),
+                    )
+                    j = self._next_endpoint_index(plan, i)
+                else:
+                    self._circuit_registry.record_failure(endpoint, reason=str(e))
+                    if attempt + 1 < max(1, int(LLM_RETRY_PER_ENDPOINT)):
+                        j = i + 1
+                    else:
+                        j = self._next_endpoint_index(plan, i)
+
                 if j >= len(plan):
-                    print(f"[ERROR] {self.name} LLM 调用失败（已穷尽 {len(plan)} 次尝试）: {e}")
+                    structured_log(
+                        "provider_chain_exhausted", level=logging.ERROR,
+                        endpoint=endpoint.base_url, model=endpoint.model, error=str(e),
+                    )
                     return {"content": f"调用失败: {e}"}
                 nxt = plan[j]
-                if (nxt[0], nxt[2]) != (base, model):
-                    print(f"[FALLBACK] {model} -> {nxt[2]} err={e}")
+                if self._plan_key(nxt) == endpoint:
+                    delay = self._retry_delay(e, nxt[4])
+                    structured_log(
+                        "provider_retry", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model,
+                        attempt=nxt[4] + 1, delay_seconds=delay, error=str(e),
+                    )
+                    if delay > 0:
+                        if cancellation:
+                            cancellation.throw_if_cancelled()
+                        self._sleep(delay)
                 else:
-                    print(f"[RETRY] {model} 第 {nxt[4] + 1}/{LLM_RETRY_PER_ENDPOINT} 次 err={e}")
+                    structured_log(
+                        "provider_failover", level=logging.WARNING,
+                        reason="transient_exhausted", from_endpoint=endpoint.base_url,
+                        from_model=endpoint.model, to_endpoint=self._plan_key(nxt).base_url,
+                        to_model=self._plan_key(nxt).model, error=str(e),
+                    )
                 i = j
                 continue
             finally:
@@ -355,7 +538,6 @@ class Agent:
                 if resp is not None:
                     resp.close()
         return {"content": f"调用失败: {last_err}"}
-
     def _call_llm_stream(self, messages: list,
                          cancellation: CancellationToken = None) -> Generator[str, None, None]:
         """流式调用 LLM，逐 token yield。"""
@@ -428,7 +610,4 @@ class Agent:
             payload["tools"] = [t.to_openai_spec() for t in self.tools]
             payload["tool_choice"] = "required" if required_tool else self.tool_choice
         return payload
-
-
-
 
