@@ -19,7 +19,7 @@
 ## 正在处理
 
 - Resilience4j 熔断器技术进阶学习；Python 轻量工程实现已完成，面试口述验收仍待完成。
-- `codex/provider-resilience` 分支已具备推送条件，待推送后观察 GitHub Actions 双栈 CI。
+- `codex/provider-resilience` 已推送；GitHub Actions Run `46882311753` 双栈 CI 全绿。
 
 ## 阻塞
 
@@ -34,7 +34,7 @@
 
 ## 下一步
 
-- 推送 `codex/provider-resilience` 后观察 `python-ci` 与 `java-ci`。
+- 已完成 `codex/provider-resilience` 推送与双栈 CI；后续按面试/生产节奏推进，不再保留实现尾巴。
 - MIMO 额度恢复后，用一条受控请求验证 OpenDesign → MIMO 真实 Failover；在此之前不消耗真实额度。
 - 2026-12-01 主线学习：先读取学习台账，复测 Outbox 三个薄弱点，再进入 Spring 事务、AOP、Security、SSE。
 - 后续可选改进：单开契约评估修复 `HazardServiceImpl.createAi` 唯一索引冲突回查边界，并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
