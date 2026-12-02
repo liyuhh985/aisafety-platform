@@ -75,6 +75,17 @@ def _structured_log(event: str, *, level: int = logging.INFO, **fields) -> None:
     logger.log(level, json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
 
 
+@dataclass(frozen=True, slots=True)
+class CircuitPermit:
+    """A generation-bound permission to execute one endpoint call."""
+
+    key: EndpointKey | None
+    generation: int
+    state: CircuitState
+    ticket: int
+    tracked: bool = True
+
+
 class EndpointCircuitBreaker:
     """Thread-safe CLOSED -> OPEN -> HALF_OPEN breaker for one endpoint."""
 
@@ -95,6 +106,8 @@ class EndpointCircuitBreaker:
             raise ValueError("window_size must be >= 1")
         if minimum_calls < 1:
             raise ValueError("minimum_calls must be >= 1")
+        if minimum_calls > window_size:
+            raise ValueError("minimum_calls must be <= window_size")
         if half_open_calls < 1:
             raise ValueError("half_open_calls must be >= 1")
         for name, value in (
@@ -119,8 +132,11 @@ class EndpointCircuitBreaker:
         self._lock = threading.Lock()
         self._records: deque[_CallRecord] = deque(maxlen=self.window_size)
         self._state = CircuitState.CLOSED
+        self._generation = 1
+        self._next_ticket = 0
+        self._pending_tickets: set[int] = set()
+        self._half_open_tickets: set[int] = set()
         self._next_allowed_at = 0.0
-        self._half_open_in_flight = 0
         self._half_open_successes = 0
         self._last_error: str = ""
 
@@ -129,84 +145,76 @@ class EndpointCircuitBreaker:
         with self._lock:
             return self._state
 
-    def allow_request(self) -> bool:
-        """Return whether this endpoint may be called now."""
+    def acquire_request(self) -> CircuitPermit | None:
+        """Acquire a generation-bound call permit, or return None when refused."""
         with self._lock:
             now = self._clock()
             if self._state == CircuitState.OPEN:
                 if now < self._next_allowed_at:
-                    return False
+                    return None
                 self._enter_half_open_locked(now, reason="cooldown_elapsed")
-            if self._state == CircuitState.HALF_OPEN:
-                if self._half_open_in_flight >= self.half_open_calls:
-                    return False
-                self._half_open_in_flight += 1
-                return True
-            return True
+            if (self._state == CircuitState.HALF_OPEN
+                    and len(self._half_open_tickets) >= self.half_open_calls):
+                return None
+            return self._issue_permit_locked()
 
-    def record_success(self, latency_seconds: float) -> None:
+    def force_probe(self) -> CircuitPermit | None:
+        """Permit one bypass probe when every candidate is OPEN."""
         with self._lock:
+            if self._state != CircuitState.OPEN:
+                return None
+            now = self._clock()
+            self._enter_half_open_locked(now, reason="all_candidates_open")
+            return self._issue_permit_locked()
+
+    def record_success(self, permit: CircuitPermit, latency_seconds: float) -> None:
+        with self._lock:
+            if not self._consume_permit_locked(permit):
+                return
             now = self._clock()
             if self._state == CircuitState.HALF_OPEN:
-                if self._half_open_in_flight > 0:
-                    self._half_open_in_flight -= 1
                 self._half_open_successes += 1
                 if (self._half_open_successes >= self.half_open_calls
-                        and self._half_open_in_flight == 0):
+                        and not self._half_open_tickets):
                     self._records.clear()
                     self._state = CircuitState.CLOSED
+                    self._generation += 1
+                    self._pending_tickets.clear()
                     self._next_allowed_at = 0.0
                     self._half_open_successes = 0
                     self._log_transition(CircuitState.CLOSED, reason="half_open_probes_succeeded")
                 return
 
-            if self._state == CircuitState.OPEN:
-                return
+            if self._state == CircuitState.CLOSED:
+                self._records.append(_CallRecord(
+                    failed=False,
+                    slow=float(latency_seconds) > self.slow_call_seconds,
+                ))
+                self._evaluate_closed_locked(now)
 
-            self._records.append(_CallRecord(
-                failed=False,
-                slow=float(latency_seconds) > self.slow_call_seconds,
-            ))
-            self._evaluate_closed_locked(now)
-
-    def record_failure(self, reason: str = "") -> None:
+    def record_failure(self, permit: CircuitPermit, reason: str = "") -> None:
         with self._lock:
+            if not self._consume_permit_locked(permit):
+                return
             now = self._clock()
             if self._state == CircuitState.HALF_OPEN:
-                if self._half_open_in_flight > 0:
-                    self._half_open_in_flight -= 1
                 self._last_error = reason
                 self._open_locked(now, reason=reason or "half_open_probe_failed")
                 return
+            if self._state == CircuitState.CLOSED:
+                self._records.append(_CallRecord(failed=True, slow=False))
+                self._evaluate_closed_locked(now, reason=reason)
 
-            if self._state == CircuitState.OPEN:
-                self._last_error = reason
-                self._open_locked(now, reason=reason or "failure_while_open")
+    def record_ignored(self, permit: CircuitPermit) -> None:
+        """Release a permit without adding a statistical sample."""
+        with self._lock:
+            self._consume_permit_locked(permit)
+
+    def force_open(self, reason: str = "forced_open", permit: CircuitPermit | None = None) -> None:
+        with self._lock:
+            if permit is not None and not self._consume_permit_locked(permit):
                 return
-
-            self._records.append(_CallRecord(failed=True, slow=False))
-            self._evaluate_closed_locked(now, reason=reason)
-
-    def record_ignored(self) -> None:
-        """Release a half-open permit without adding a statistical sample."""
-        with self._lock:
-            if self._state == CircuitState.HALF_OPEN and self._half_open_in_flight > 0:
-                self._half_open_in_flight -= 1
-
-    def force_open(self, reason: str = "forced_open") -> None:
-        with self._lock:
             self._open_locked(self._clock(), reason=reason)
-
-    def force_probe(self) -> bool:
-        """Permit one bypass probe when every candidate is OPEN."""
-        with self._lock:
-            now = self._clock()
-            if self._state != CircuitState.OPEN:
-                return False
-            self._enter_half_open_locked(now, reason="all_candidates_open")
-            # The registry only calls this when the whole chain is deadlocked.
-            self._half_open_in_flight += 1
-            return True
 
     def snapshot(self) -> CircuitSnapshot:
         with self._lock:
@@ -222,8 +230,34 @@ class EndpointCircuitBreaker:
                 failure_rate=(failures / total) if total else 0.0,
                 slow_call_rate=(slows / total) if total else 0.0,
                 next_allowed_at=self._next_allowed_at,
-                half_open_in_flight=self._half_open_in_flight,
+                half_open_in_flight=len(self._half_open_tickets),
             )
+
+    def _issue_permit_locked(self) -> CircuitPermit:
+        self._next_ticket += 1
+        ticket = self._next_ticket
+        self._pending_tickets.add(ticket)
+        if self._state == CircuitState.HALF_OPEN:
+            self._half_open_tickets.add(ticket)
+        return CircuitPermit(
+            key=self.key,
+            generation=self._generation,
+            state=self._state,
+            ticket=ticket,
+        )
+
+    def _consume_permit_locked(self, permit: CircuitPermit) -> bool:
+        if not permit.tracked:
+            return False
+        if permit.generation != self._generation:
+            return False
+        if permit.key != self.key:
+            return False
+        if permit.ticket not in self._pending_tickets:
+            return False
+        self._pending_tickets.remove(permit.ticket)
+        self._half_open_tickets.discard(permit.ticket)
+        return True
 
     def _evaluate_closed_locked(self, now: float, reason: str = "") -> None:
         total = len(self._records)
@@ -252,8 +286,10 @@ class EndpointCircuitBreaker:
 
     def _open_locked(self, now: float, *, reason: str, **fields) -> None:
         self._state = CircuitState.OPEN
+        self._generation += 1
+        self._pending_tickets.clear()
+        self._half_open_tickets.clear()
         self._next_allowed_at = now + self.open_seconds
-        self._half_open_in_flight = 0
         self._half_open_successes = 0
         self._log_transition(
             CircuitState.OPEN,
@@ -264,8 +300,10 @@ class EndpointCircuitBreaker:
 
     def _enter_half_open_locked(self, now: float, *, reason: str) -> None:
         self._state = CircuitState.HALF_OPEN
+        self._generation += 1
         self._records.clear()
-        self._half_open_in_flight = 0
+        self._pending_tickets.clear()
+        self._half_open_tickets.clear()
         self._half_open_successes = 0
         self._log_transition(CircuitState.HALF_OPEN, reason=reason, now=now)
 
@@ -297,6 +335,8 @@ class CircuitBreakerRegistry:
         half_open_calls: int = 2,
         clock: Callable[[], float] = time.monotonic,
     ):
+        if minimum_calls > window_size:
+            raise ValueError("minimum_calls must be <= window_size")
         self.enabled = bool(enabled)
         self._settings = {
             "window_size": int(window_size),
@@ -327,28 +367,35 @@ class CircuitBreakerRegistry:
                 self._breakers[normalized] = breaker
             return breaker
 
-    def allow_request(self, key: EndpointKey | tuple[str, str]) -> bool:
+    def acquire(self, key: EndpointKey | tuple[str, str]) -> CircuitPermit | None:
+        normalized = self.normalize_key(key)
         if not self.enabled:
-            return True
-        return self.breaker_for(key).allow_request()
+            return CircuitPermit(
+                key=normalized,
+                generation=0,
+                state=CircuitState.CLOSED,
+                ticket=0,
+                tracked=False,
+            )
+        return self.breaker_for(normalized).acquire_request()
 
-    def record_success(self, key: EndpointKey | tuple[str, str], latency_seconds: float) -> None:
-        if self.enabled:
-            self.breaker_for(key).record_success(latency_seconds)
+    def record_success(self, permit: CircuitPermit, latency_seconds: float) -> None:
+        if self.enabled and permit.tracked and permit.key is not None:
+            self.breaker_for(permit.key).record_success(permit, latency_seconds)
 
-    def record_failure(self, key: EndpointKey | tuple[str, str], reason: str = "") -> None:
-        if self.enabled:
-            self.breaker_for(key).record_failure(reason)
+    def record_failure(self, permit: CircuitPermit, reason: str = "") -> None:
+        if self.enabled and permit.tracked and permit.key is not None:
+            self.breaker_for(permit.key).record_failure(permit, reason)
 
-    def record_ignored(self, key: EndpointKey | tuple[str, str]) -> None:
-        if self.enabled:
-            self.breaker_for(key).record_ignored()
+    def record_ignored(self, permit: CircuitPermit) -> None:
+        if self.enabled and permit.tracked and permit.key is not None:
+            self.breaker_for(permit.key).record_ignored(permit)
 
-    def force_open(self, key: EndpointKey | tuple[str, str], reason: str = "") -> None:
-        if self.enabled:
-            self.breaker_for(key).force_open(reason)
+    def force_open(self, permit: CircuitPermit, reason: str = "") -> None:
+        if self.enabled and permit.tracked and permit.key is not None:
+            self.breaker_for(permit.key).force_open(reason, permit=permit)
 
-    def forced_probe(self, keys: Sequence[EndpointKey | tuple[str, str]]):
+    def forced_probe(self, keys: Sequence[EndpointKey | tuple[str, str]]) -> CircuitPermit | None:
         """Choose the earliest-cooldown OPEN endpoint and permit one probe."""
         if not self.enabled:
             return None
@@ -368,8 +415,8 @@ class CircuitBreakerRegistry:
         if not candidates:
             return None
         _next_at, _index, chosen, breaker = min(candidates, key=lambda item: (item[0], item[1]))
-        permitted = breaker.force_probe()
-        if not permitted:
+        permit = breaker.force_probe()
+        if permit is None:
             return None
         _structured_log(
             "provider_circuit_forced_probe",
@@ -378,8 +425,7 @@ class CircuitBreakerRegistry:
             model=chosen.model,
             reason="all_candidates_open",
         )
-        return chosen
-
+        return permit
 
 def classify_exception(exc: BaseException) -> ErrorKind:
     if isinstance(exc, StreamCancelled):
@@ -481,4 +527,3 @@ def reset_circuit_breaker_registry_for_tests() -> None:
 def structured_log(event: str, *, level: int = logging.INFO, **fields) -> None:
     """Public structured-log helper shared by Agent and Vision adapters."""
     _structured_log(event, level=level, **fields)
-

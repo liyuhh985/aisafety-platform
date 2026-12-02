@@ -38,6 +38,7 @@ from config import (
 )
 from core.provider_resilience import (
     CircuitBreakerRegistry,
+    CircuitPermit,
     EndpointKey,
     ErrorKind,
     calculate_backoff,
@@ -242,7 +243,8 @@ class VisionClient:
         permitted_any = False
         for index, spec in enumerate(self.providers):
             endpoint = self._endpoint_key(spec)
-            if not self._circuit_registry.allow_request(endpoint):
+            permit = self._circuit_registry.acquire(endpoint)
+            if permit is None:
                 structured_log(
                     "provider_failover", level=logging.WARNING,
                     reason="circuit_open", endpoint=endpoint.base_url, model=endpoint.model,
@@ -250,16 +252,16 @@ class VisionClient:
                 continue
             permitted_any = True
             status, content, error = self._call_provider(
-                spec, image_b64, prompt, temperature,
-                cache_files.get(spec["name"]), already_permitted=True,
-                max_attempts=max_attempts,
+                permit, spec, image_b64, prompt, temperature,
+                cache_files.get(spec["name"]), max_attempts=max_attempts,
             )
             if status == "success":
                 return content
             if status == "ignored":
                 return None
-            last_error = error
-            if index + 1 < len(self.providers):
+            if error is not None:
+                last_error = error
+            if index + 1 < len(self.providers) and error is not None:
                 next_spec = self.providers[index + 1]
                 structured_log(
                     "provider_failover", level=logging.WARNING,
@@ -269,26 +271,26 @@ class VisionClient:
                 )
 
         if not permitted_any:
-            forced = self._circuit_registry.forced_probe(
+            forced_permit = self._circuit_registry.forced_probe(
                 [self._endpoint_key(spec) for spec in self.providers]
             )
-            if forced is not None:
+            if forced_permit is not None and forced_permit.key is not None:
                 spec = next(
                     (item for item in self.providers
-                     if self._endpoint_key(item) == forced),
+                     if self._endpoint_key(item) == forced_permit.key),
                     None,
                 )
                 if spec is not None:
                     status, content, error = self._call_provider(
-                        spec, image_b64, prompt, temperature,
-                        cache_files.get(spec["name"]), already_permitted=True,
-                        max_attempts=1,
+                        forced_permit, spec, image_b64, prompt, temperature,
+                        cache_files.get(spec["name"]), max_attempts=1,
                     )
                     if status == "success":
                         return content
                     if status == "ignored":
                         return None
-                    last_error = error
+                    if error is not None:
+                        last_error = error
 
         if last_error is not None:
             raise last_error
@@ -296,24 +298,31 @@ class VisionClient:
 
     def _call_provider(
         self,
+        permit: CircuitPermit,
         spec: dict,
         image_b64: str,
         prompt: str,
         temperature: float,
         cache_file: str | None,
         *,
-        already_permitted: bool,
         max_attempts: int,
     ) -> tuple[str, str | None, Exception | None]:
         endpoint = self._endpoint_key(spec)
-        payload = self._build_payload(spec, prompt, image_b64, temperature)
+        try:
+            payload = self._build_payload(spec, prompt, image_b64, temperature)
+        except BaseException:
+            self._circuit_registry.record_failure(permit, reason="payload_build_error")
+            raise
         last_error = None
+        current_permit = permit
         for attempt in range(max_attempts):
-            if attempt > 0 or not already_permitted:
-                if not self._circuit_registry.allow_request(endpoint):
-                    return "skipped", None, None
+            if current_permit is None:
+                current_permit = self._circuit_registry.acquire(endpoint)
+                if current_permit is None:
+                    return "skipped", None, last_error
             resp = None
             started_at = self._clock()
+            permit_resolved = False
             try:
                 resp = requests.post(
                     f"{spec['base_url']}/chat/completions",
@@ -327,9 +336,22 @@ class VisionClient:
                 resp.raise_for_status()
                 data = resp.json()
                 content = data["choices"][0]["message"]["content"]
-                self._circuit_registry.record_success(endpoint, self._clock() - started_at)
+                self._circuit_registry.record_success(current_permit, self._clock() - started_at)
+                permit_resolved = True
                 self._write_cache(cache_file, content, spec["model"], data.get("usage"))
                 return "success", content, None
+            except (KeyError, IndexError, TypeError, ValueError) as e:
+                last_error = e
+                self._circuit_registry.record_failure(
+                    current_permit, reason="invalid_provider_response",
+                )
+                permit_resolved = True
+                structured_log(
+                    "provider_call_ignored", level=logging.WARNING,
+                    endpoint=endpoint.base_url, model=endpoint.model,
+                    reason="invalid_provider_response", error=str(e),
+                )
+                return "failed", None, e
             except requests.RequestException as e:
                 last_error = e
                 disposition = classify_exception(e)
@@ -338,7 +360,8 @@ class VisionClient:
                     print(f"[ERROR] API 请求失败: {e}")
                     print(f"[ERROR] 响应体: {body}")
                 if disposition == ErrorKind.IGNORED:
-                    self._circuit_registry.record_ignored(endpoint)
+                    self._circuit_registry.record_ignored(current_permit)
+                    permit_resolved = True
                     structured_log(
                         "provider_call_ignored", level=logging.WARNING,
                         endpoint=endpoint.base_url, model=endpoint.model,
@@ -346,7 +369,8 @@ class VisionClient:
                     )
                     return "ignored", None, e
                 if disposition == ErrorKind.AUTH:
-                    self._circuit_registry.force_open(endpoint, reason="auth_or_balance")
+                    self._circuit_registry.force_open(current_permit, reason="auth_or_balance")
+                    permit_resolved = True
                     structured_log(
                         "provider_failover", level=logging.WARNING,
                         reason="auth_or_balance", endpoint=endpoint.base_url,
@@ -354,7 +378,8 @@ class VisionClient:
                     )
                     return "failed", None, e
 
-                self._circuit_registry.record_failure(endpoint, reason=str(e))
+                self._circuit_registry.record_failure(current_permit, reason=str(e))
+                permit_resolved = True
                 if attempt + 1 >= max_attempts:
                     structured_log(
                         "provider_retry_exhausted", level=logging.WARNING,
@@ -375,9 +400,14 @@ class VisionClient:
                 )
                 if delay > 0:
                     self._sleep(delay)
+                current_permit = None
             finally:
                 if resp is not None:
                     resp.close()
+                if not permit_resolved:
+                    self._circuit_registry.record_failure(
+                        current_permit, reason="unhandled_exception",
+                    )
         return "failed", None, last_error
     def analyze_json(self, image_path: str, prompt: str,
                      temperature: float = 0.3) -> Optional[dict]:

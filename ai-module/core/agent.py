@@ -2,7 +2,7 @@
 import json
 import logging
 import time
-from typing import Callable, Generator, Optional
+from typing import Callable, Generator
 
 import requests
 
@@ -215,7 +215,7 @@ class Agent:
         plan = self._attempt_plan()
         i = 0
         while i < len(plan):
-            selected = self._select_permitted_plan_index(plan, i)
+            selected = self._acquire_permitted_attempt(plan, i)
             if selected is None:
                 structured_log(
                     "provider_chain_unavailable", level=logging.ERROR,
@@ -223,21 +223,22 @@ class Agent:
                 )
                 yield ("error", "模型端点全部处于熔断状态，且无可用探针")
                 return
-            i = selected
+            i, permit = selected
             base, key, model, effort, attempt = plan[i]
             endpoint = self._plan_key(plan[i])
-            if cancellation:
-                cancellation.throw_if_cancelled()
-            payload = self._build_payload(messages, stream=True)
-            payload["model"] = model
-            if effort:
-                payload["effort"] = effort
             emitted = False
             ttft = None
             started_at = self._clock()
             resp = None
             close = None
+            permit_resolved = False
             try:
+                if cancellation:
+                    cancellation.throw_if_cancelled()
+                payload = self._build_payload(messages, stream=True)
+                payload["model"] = model
+                if effort:
+                    payload["effort"] = effort
                 resp = requests.post(
                     f"{base}/chat/completions",
                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -266,20 +267,28 @@ class Agent:
                         except (json.JSONDecodeError, KeyError, IndexError):
                             continue
                 self._circuit_registry.record_success(
-                    endpoint,
+                    permit,
                     ttft if ttft is not None else self._clock() - started_at,
                 )
+                permit_resolved = True
                 return
+            except GeneratorExit:
+                self._circuit_registry.record_ignored(permit)
+                permit_resolved = True
+                raise
             except StreamCancelled:
-                self._circuit_registry.record_ignored(endpoint)
+                self._circuit_registry.record_ignored(permit)
+                permit_resolved = True
                 raise
             except requests.RequestException as e:
                 if cancellation and cancellation.is_cancelled():
-                    self._circuit_registry.record_ignored(endpoint)
+                    self._circuit_registry.record_ignored(permit)
+                    permit_resolved = True
                     raise StreamCancelled() from e
                 disposition = classify_exception(e)
                 if disposition == ErrorKind.IGNORED:
-                    self._circuit_registry.record_ignored(endpoint)
+                    self._circuit_registry.record_ignored(permit)
+                    permit_resolved = True
                     structured_log(
                         "provider_call_ignored", level=logging.WARNING,
                         endpoint=endpoint.base_url, model=endpoint.model,
@@ -288,7 +297,8 @@ class Agent:
                     yield ("error", f"[流式中断: {e}]")
                     return
                 if disposition == ErrorKind.AUTH:
-                    self._circuit_registry.force_open(endpoint, reason="auth_or_balance")
+                    self._circuit_registry.force_open(permit, reason="auth_or_balance")
+                    permit_resolved = True
                     structured_log(
                         "provider_failover", level=logging.WARNING,
                         reason="auth_or_balance", endpoint=endpoint.base_url,
@@ -296,7 +306,8 @@ class Agent:
                     )
                     j = self._next_endpoint_index(plan, i)
                 else:
-                    self._circuit_registry.record_failure(endpoint, reason=str(e))
+                    self._circuit_registry.record_failure(permit, reason=str(e))
+                    permit_resolved = True
                     if attempt + 1 < max(1, int(LLM_RETRY_PER_ENDPOINT)):
                         j = i + 1
                     else:
@@ -343,6 +354,11 @@ class Agent:
                     cancellation.unregister(close)
                 if resp is not None:
                     resp.close()
+                if not permit_resolved:
+                    self._circuit_registry.record_failure(
+                        permit, reason="unhandled_stream_exception",
+                    )
+
     def _llm_endpoints(self) -> list:
         """Respect dedicated endpoints, with global fallback only when opted in."""
         if self.use_configured_slot:
@@ -377,8 +393,8 @@ class Agent:
     def _plan_key(entry) -> EndpointKey:
         return EndpointKey(entry[0], entry[2])
 
-    def _select_permitted_plan_index(self, plan: list, start: int):
-        """Pick the first candidate whose breaker permits, or force one all-OPEN probe."""
+    def _acquire_permitted_attempt(self, plan: list, start: int):
+        """Acquire the first permitted candidate, or one all-OPEN forced probe."""
         seen: set[EndpointKey] = set()
         candidates: list[EndpointKey] = []
         first_index: dict[EndpointKey, int] = {}
@@ -389,7 +405,8 @@ class Agent:
             seen.add(key)
             candidates.append(key)
             first_index[key] = index
-            if self._circuit_registry.allow_request(key):
+            permit = self._circuit_registry.acquire(key)
+            if permit is not None:
                 if index != start:
                     structured_log(
                         "provider_failover",
@@ -399,22 +416,22 @@ class Agent:
                         to_endpoint=key.base_url,
                         to_model=key.model,
                     )
-                return index
+                return index, permit
 
-        forced = self._circuit_registry.forced_probe(candidates)
-        if forced is None:
+        forced_permit = self._circuit_registry.forced_probe(candidates)
+        if forced_permit is None or forced_permit.key is None:
             return None
-        selected = first_index[forced]
+        selected = first_index[forced_permit.key]
         structured_log(
             "provider_failover",
             level=logging.WARNING,
             reason="all_candidates_open_forced_probe",
             from_endpoint=self._plan_key(plan[start]).base_url,
             from_model=self._plan_key(plan[start]).model,
-            to_endpoint=forced.base_url,
-            to_model=forced.model,
+            to_endpoint=forced_permit.key.base_url,
+            to_model=forced_permit.key.model,
         )
-        return selected
+        return selected, forced_permit
 
     def _next_endpoint_index(self, plan: list, current: int) -> int:
         current_key = self._plan_key(plan[current])
@@ -440,26 +457,29 @@ class Agent:
         last_err = None
         i = 0
         while i < len(plan):
-            selected = self._select_permitted_plan_index(plan, i)
+            selected = self._acquire_permitted_attempt(plan, i)
             if selected is None:
                 structured_log(
                     "provider_chain_unavailable", level=logging.ERROR,
                     reason="all_candidates_open", attempts=len(plan),
                 )
                 break
-            i = selected
+            i, permit = selected
             base, key, model, effort, attempt = plan[i]
             endpoint = self._plan_key(plan[i])
-            if cancellation:
-                cancellation.throw_if_cancelled()
-            payload = self._build_payload(messages, stream=False, required_tool=required_tool)
-            payload["model"] = model
-            if effort:
-                payload["effort"] = effort
             resp = None
             close = None
             started_at = self._clock()
+            permit_resolved = False
             try:
+                if cancellation:
+                    cancellation.throw_if_cancelled()
+                payload = self._build_payload(
+                    messages, stream=False, required_tool=required_tool,
+                )
+                payload["model"] = model
+                if effort:
+                    payload["effort"] = effort
                 resp = requests.post(
                     f"{base}/chat/completions",
                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -471,19 +491,25 @@ class Agent:
                     cancellation.throw_if_cancelled()
                 resp.raise_for_status()
                 message = resp.json()["choices"][0]["message"]
-                self._circuit_registry.record_success(endpoint, self._clock() - started_at)
+                self._circuit_registry.record_success(
+                    permit, self._clock() - started_at,
+                )
+                permit_resolved = True
                 return message
             except StreamCancelled:
-                self._circuit_registry.record_ignored(endpoint)
+                self._circuit_registry.record_ignored(permit)
+                permit_resolved = True
                 raise
             except requests.RequestException as e:
                 last_err = e
                 if cancellation and cancellation.is_cancelled():
-                    self._circuit_registry.record_ignored(endpoint)
+                    self._circuit_registry.record_ignored(permit)
+                    permit_resolved = True
                     raise StreamCancelled() from e
                 disposition = classify_exception(e)
                 if disposition == ErrorKind.IGNORED:
-                    self._circuit_registry.record_ignored(endpoint)
+                    self._circuit_registry.record_ignored(permit)
+                    permit_resolved = True
                     structured_log(
                         "provider_call_ignored", level=logging.WARNING,
                         endpoint=endpoint.base_url, model=endpoint.model,
@@ -491,7 +517,8 @@ class Agent:
                     )
                     return {"content": f"调用失败: {e}"}
                 if disposition == ErrorKind.AUTH:
-                    self._circuit_registry.force_open(endpoint, reason="auth_or_balance")
+                    self._circuit_registry.force_open(permit, reason="auth_or_balance")
+                    permit_resolved = True
                     structured_log(
                         "provider_failover", level=logging.WARNING,
                         reason="auth_or_balance", endpoint=endpoint.base_url,
@@ -499,7 +526,8 @@ class Agent:
                     )
                     j = self._next_endpoint_index(plan, i)
                 else:
-                    self._circuit_registry.record_failure(endpoint, reason=str(e))
+                    self._circuit_registry.record_failure(permit, reason=str(e))
+                    permit_resolved = True
                     if attempt + 1 < max(1, int(LLM_RETRY_PER_ENDPOINT)):
                         j = i + 1
                     else:
@@ -537,6 +565,10 @@ class Agent:
                     cancellation.unregister(close)
                 if resp is not None:
                     resp.close()
+                if not permit_resolved:
+                    self._circuit_registry.record_failure(
+                        permit, reason="unhandled_exception",
+                    )
         return {"content": f"调用失败: {last_err}"}
     def _call_llm_stream(self, messages: list,
                          cancellation: CancellationToken = None) -> Generator[str, None, None]:
@@ -610,4 +642,3 @@ class Agent:
             payload["tools"] = [t.to_openai_spec() for t in self.tools]
             payload["tool_choice"] = "required" if required_tool else self.tool_choice
         return payload
-

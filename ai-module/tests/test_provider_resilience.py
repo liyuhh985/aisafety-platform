@@ -85,6 +85,12 @@ def _registry(clock: FakeClock, **overrides):
     return CircuitBreakerRegistry(**settings)
 
 
+def _trip_breaker(breaker, count=5):
+    for _ in range(count):
+        permit = breaker.acquire_request()
+        assert permit is not None
+        breaker.record_failure(permit)
+
 def test_resilience_config_has_safe_defaults():
     assert config.LLM_CIRCUIT_BREAKER_ENABLED is True
     assert config.LLM_CIRCUIT_BREAKER_WINDOW_SIZE == 20
@@ -107,8 +113,9 @@ def test_breaker_opens_after_failure_rate_threshold():
         failure_rate_threshold=0.5, slow_call_rate_threshold=0.6,
     )
     for _ in range(5):
-        assert breaker.allow_request() is True
-        breaker.record_failure()
+        permit = breaker.acquire_request()
+        assert permit is not None
+        breaker.record_failure(permit)
 
     assert breaker.state == CircuitState.OPEN
     assert breaker.snapshot().failure_rate == 1.0
@@ -123,7 +130,9 @@ def test_breaker_opens_when_slow_rate_reaches_threshold():
         slow_call_rate_threshold=0.6, slow_call_seconds=15.0,
     )
     for _ in range(5):
-        breaker.record_success(latency_seconds=16.0)
+        permit = breaker.acquire_request()
+        assert permit is not None
+        breaker.record_success(permit, latency_seconds=16.0)
 
     assert breaker.state == CircuitState.OPEN
     assert breaker.snapshot().slow_call_rate == 1.0
@@ -134,7 +143,9 @@ def test_ignored_results_do_not_dilute_or_trip_breaker():
 
     breaker = EndpointCircuitBreaker(clock=FakeClock(), minimum_calls=5)
     for _ in range(10):
-        breaker.record_ignored()
+        permit = breaker.acquire_request()
+        assert permit is not None
+        breaker.record_ignored(permit)
 
     assert breaker.state == CircuitState.CLOSED
     assert breaker.snapshot().total_calls == 0
@@ -147,19 +158,20 @@ def test_half_open_limits_probes_and_recovers_only_after_all_success():
     breaker = EndpointCircuitBreaker(
         clock=clock, minimum_calls=5, open_seconds=30.0, half_open_calls=2,
     )
-    for _ in range(5):
-        breaker.record_failure()
+    _trip_breaker(breaker)
     assert breaker.state == CircuitState.OPEN
 
     clock.advance(30.0)
-    assert breaker.allow_request() is True
-    assert breaker.allow_request() is True
-    assert breaker.allow_request() is False
+    first_probe = breaker.acquire_request()
+    second_probe = breaker.acquire_request()
+    assert first_probe is not None
+    assert second_probe is not None
+    assert breaker.acquire_request() is None
     assert breaker.state == CircuitState.HALF_OPEN
 
-    breaker.record_success(latency_seconds=1.0)
+    breaker.record_success(first_probe, latency_seconds=1.0)
     assert breaker.state == CircuitState.HALF_OPEN
-    breaker.record_success(latency_seconds=1.0)
+    breaker.record_success(second_probe, latency_seconds=1.0)
     assert breaker.state == CircuitState.CLOSED
 
 
@@ -168,13 +180,13 @@ def test_half_open_failure_reopens_breaker():
 
     clock = FakeClock()
     breaker = EndpointCircuitBreaker(clock=clock, minimum_calls=5, open_seconds=30.0)
-    for _ in range(5):
-        breaker.record_failure()
+    _trip_breaker(breaker)
 
     clock.advance(30.0)
-    assert breaker.allow_request() is True
+    probe = breaker.acquire_request()
+    assert probe is not None
     assert breaker.state == CircuitState.HALF_OPEN
-    breaker.record_failure()
+    breaker.record_failure(probe)
     assert breaker.state == CircuitState.OPEN
 
 
@@ -219,14 +231,67 @@ def test_registry_forced_probe_chooses_earliest_open_endpoint():
     registry = _registry(clock)
     first = EndpointKey("http://first/v1", "m1")
     second = EndpointKey("http://second/v1", "m2")
-    for _ in range(5):
-        registry.breaker_for(first).record_failure()
+    _trip_breaker(registry.breaker_for(first))
     clock.advance(1.0)
+    _trip_breaker(registry.breaker_for(second))
+
+    permit = registry.forced_probe([second, first])
+    assert permit is not None
+    assert permit.key == first
+
+
+def test_stale_closed_result_cannot_close_new_half_open_state():
+    from core.provider_resilience import CircuitState, EndpointCircuitBreaker
+
+    clock = FakeClock()
+    breaker = EndpointCircuitBreaker(
+        clock=clock, minimum_calls=5, open_seconds=30.0, half_open_calls=2,
+    )
+    old_permit = breaker.acquire_request()
+    assert old_permit is not None
     for _ in range(5):
-        registry.breaker_for(second).record_failure()
+        permit = breaker.acquire_request()
+        assert permit is not None
+        breaker.record_failure(permit)
+    assert breaker.state == CircuitState.OPEN
 
-    assert registry.forced_probe([second, first]) == first
+    clock.advance(30.0)
+    probe = breaker.acquire_request()
+    assert probe is not None
+    assert breaker.state == CircuitState.HALF_OPEN
+    breaker.record_success(old_permit, latency_seconds=1.0)
 
+    snapshot = breaker.snapshot()
+    assert snapshot.state == CircuitState.HALF_OPEN
+    assert snapshot.half_open_in_flight == 1
+
+
+def test_stale_closed_failure_cannot_reopen_new_half_open_state():
+    from core.provider_resilience import CircuitState, EndpointCircuitBreaker
+
+    clock = FakeClock()
+    breaker = EndpointCircuitBreaker(
+        clock=clock, minimum_calls=5, open_seconds=30.0, half_open_calls=2,
+    )
+    old_permit = breaker.acquire_request()
+    assert old_permit is not None
+    _trip_breaker(breaker)
+    assert breaker.state == CircuitState.OPEN
+
+    clock.advance(30.0)
+    probe = breaker.acquire_request()
+    assert probe is not None
+    breaker.record_failure(old_permit, reason="stale_old_closed_failure")
+
+    snapshot = breaker.snapshot()
+    assert snapshot.state == CircuitState.HALF_OPEN
+    assert snapshot.half_open_in_flight == 1
+
+def test_breaker_rejects_minimum_calls_larger_than_window():
+    from core.provider_resilience import EndpointCircuitBreaker
+
+    with pytest.raises(ValueError, match="minimum_calls"):
+        EndpointCircuitBreaker(clock=FakeClock(), window_size=3, minimum_calls=5)
 
 def _make_agent(monkeypatch, clock, registry, *, primary="http://primary", fallback="http://fallback", retries=2):
     monkeypatch.setattr(agent_mod, "LLM_RETRY_PER_ENDPOINT", retries)
@@ -253,7 +318,7 @@ def _make_agent(monkeypatch, clock, registry, *, primary="http://primary", fallb
     return agent, sleeps
 
 
-@pytest.mark.parametrize("status_code", [401, 402])
+@pytest.mark.parametrize("status_code", [401, 402, 403])
 def test_agent_auth_error_skips_primary_retry_and_uses_fallback(monkeypatch, status_code):
     from core.provider_resilience import CircuitState, EndpointKey
 
@@ -277,14 +342,34 @@ def test_agent_auth_error_skips_primary_retry_and_uses_fallback(monkeypatch, sta
     assert registry.breaker_for(EndpointKey("http://primary", "primary-model")).state == CircuitState.OPEN
 
 
+def test_agent_half_open_permit_released_on_malformed_success_response(monkeypatch):
+    from core.provider_resilience import CircuitState, EndpointKey
+
+    clock = FakeClock()
+    registry = _registry(clock)
+    agent, _sleeps = _make_agent(monkeypatch, clock, registry, retries=1)
+    endpoint = EndpointKey("http://primary", "primary-model")
+    registry.breaker_for(endpoint).force_open("test_prepare")
+    clock.advance(30.0)
+
+    def post(url, **kwargs):
+        return FakeResponse(json_data={})
+
+    monkeypatch.setattr(agent_mod.requests, "post", post)
+    with pytest.raises(KeyError):
+        agent._call_llm([])
+
+    snapshot = registry.breaker_for(endpoint).snapshot()
+    assert snapshot.state == CircuitState.OPEN
+    assert snapshot.half_open_in_flight == 0
+
 def test_agent_open_primary_is_skipped_without_wait(monkeypatch):
     from core.provider_resilience import EndpointKey
 
     clock = FakeClock()
     registry = _registry(clock)
     primary = EndpointKey("http://primary", "primary-model")
-    for _ in range(5):
-        registry.breaker_for(primary).record_failure()
+    _trip_breaker(registry.breaker_for(primary))
     agent, sleeps = _make_agent(monkeypatch, clock, registry)
     calls = []
 
@@ -323,6 +408,24 @@ def test_agent_transient_failure_retries_before_failover(monkeypatch):
     ]
     assert len(sleeps) == 1
 
+
+def test_agent_retry_after_header_controls_injected_sleep(monkeypatch):
+    clock = FakeClock()
+    registry = _registry(clock)
+    agent, sleeps = _make_agent(monkeypatch, clock, registry)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        if "fallback" not in url:
+            return FakeResponse(status_code=429, headers={"Retry-After": "4.5"})
+        return _message_response("fallback-ok")
+
+    monkeypatch.setattr(agent_mod.requests, "post", post)
+    result = agent._call_llm([])
+
+    assert result["content"] == "fallback-ok"
+    assert sleeps == [4.5]
 
 @pytest.mark.parametrize("status_code", [400, 422])
 def test_agent_400_and_422_are_ignored_and_do_not_retry_or_failover(monkeypatch, status_code):
@@ -471,8 +574,7 @@ def test_agent_forced_probe_when_all_candidates_are_open(monkeypatch):
     primary_key = EndpointKey("http://primary", "primary-model")
     fallback_key = EndpointKey("http://fallback", "fallback-model")
     for key in (primary_key, fallback_key):
-        for _ in range(5):
-            registry.breaker_for(key).record_failure()
+        _trip_breaker(registry.breaker_for(key))
     agent, _sleeps = _make_agent(monkeypatch, clock, registry, retries=1)
     calls = []
 
@@ -566,6 +668,88 @@ def test_vision_transient_retry_then_failover_uses_same_registry(monkeypatch):
     assert backup.snapshot().success_calls == 1
 
 
+def test_vision_transient_retry_skip_still_raises_original_error(monkeypatch):
+    clock = FakeClock()
+    registry = _registry(clock, minimum_calls=1)
+    monkeypatch.setattr(mimo_client, "VISION_CACHE", False)
+    monkeypatch.setattr(mimo_client, "VISION_RETRY_PER_PROVIDER", 2)
+    monkeypatch.setitem(mimo_client._PROVIDERS, "opendesign", {
+        "base_url": "http://vision-primary",
+        "api_key": "primary",
+        "model": "vision-primary-model",
+    })
+    client = mimo_client.VisionClient(
+        "opendesign",
+        fallback_providers=[],
+        circuit_registry=registry,
+        clock=clock,
+        sleep_fn=lambda _delay: None,
+    )
+    monkeypatch.setattr(client, "_encode_image", lambda _path: "encoded-image")
+
+    def post(url, **kwargs):
+        return FakeResponse(status_code=500)
+
+    monkeypatch.setattr(mimo_client.requests, "post", post)
+    with pytest.raises(requests.HTTPError, match="500"):
+        client.analyze("image.jpg", "prompt")
+
+
+def test_vision_half_open_permit_released_on_malformed_success_response(monkeypatch):
+    from core.provider_resilience import CircuitState, EndpointKey
+
+    clock = FakeClock()
+    registry = _registry(clock)
+    monkeypatch.setattr(mimo_client, "VISION_CACHE", False)
+    monkeypatch.setattr(mimo_client, "VISION_RETRY_PER_PROVIDER", 2)
+    monkeypatch.setitem(mimo_client._PROVIDERS, "opendesign", {
+        "base_url": "http://vision-primary",
+        "api_key": "primary",
+        "model": "vision-primary-model",
+    })
+    client = mimo_client.VisionClient(
+        "opendesign",
+        fallback_providers=[],
+        circuit_registry=registry,
+        clock=clock,
+        sleep_fn=lambda _delay: None,
+    )
+    endpoint = EndpointKey("http://vision-primary", "vision-primary-model")
+    registry.breaker_for(endpoint).force_open("test_prepare")
+    clock.advance(30.0)
+    monkeypatch.setattr(client, "_encode_image", lambda _path: "encoded-image")
+
+    def post(url, **kwargs):
+        return FakeResponse(json_data={})
+
+    monkeypatch.setattr(mimo_client.requests, "post", post)
+    with pytest.raises(KeyError):
+        client.analyze("image.jpg", "prompt")
+
+    snapshot = registry.breaker_for(endpoint).snapshot()
+    assert snapshot.state == CircuitState.OPEN
+    assert snapshot.half_open_in_flight == 0
+
+def test_vision_all_open_providers_force_single_probe(monkeypatch):
+    from core.provider_resilience import CircuitState, EndpointKey
+
+    clock = FakeClock()
+    registry = _registry(clock)
+    client, _sleeps = _make_vision(monkeypatch, clock, registry)
+    for spec in client.providers:
+        registry.breaker_for(client._endpoint_key(spec)).force_open("test_prepare")
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        return FakeResponse(json_data={"choices": [{"message": {"content": "probe"}}]})
+
+    monkeypatch.setattr(mimo_client.requests, "post", post)
+    assert client.analyze("image.jpg", "prompt") == "probe"
+    assert calls == ["http://vision-primary/chat/completions"]
+    primary = registry.breaker_for(EndpointKey("http://vision-primary", "vision-primary-model"))
+    assert primary.state == CircuitState.HALF_OPEN
+
 def test_vision_raises_after_all_providers_fail(monkeypatch):
     clock = FakeClock()
     registry = _registry(clock)
@@ -587,4 +771,3 @@ def test_vision_single_argument_constructor_remains_compatible(monkeypatch):
     client = mimo_client.VisionClient("opendesign")
     assert client.provider == "opendesign"
     assert client.model == "vision-primary-model"
-
