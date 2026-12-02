@@ -97,7 +97,7 @@ Expected: 提交成功，工作树干净。
 - Consumes: `HazardService.createAi(AiHazardDTO)`、`HazardMapper.selectByRequestId(String)`、`AbstractContainerSupport`。
 - Produces: 可重复运行的并发回归测试；在现有代码上必须失败。
 
-- [ ] **Step 1: 创建并发 IT，强制双方首个查询都完成后才进入插入**
+- [x] **Step 1: 创建并发 IT，强制双方首个查询都完成后才进入插入**
 
 ```java
 package com.safety.web.integration;
@@ -109,10 +109,17 @@ import com.safety.service.service.HazardService;
 import com.safety.web.SafetyApplication;
 import org.junit.jupiter.api.RepeatedTest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -123,10 +130,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 @SpringBootTest(classes = SafetyApplication.class)
+@Import(HazardCreateAiConcurrencyIT.MapperReadBarrierConfiguration.class)
 class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
 
     @Autowired
@@ -135,23 +143,16 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    @SpyBean
-    private HazardMapper hazardMapper;
-
     @RepeatedTest(5)
     void concurrentCreateAiReturnsWinnerAfterBothInitialReadsMiss() throws Exception {
         String requestId = "req-it-ai-concurrent-" + UUID.randomUUID().toString().substring(0, 8);
-        CyclicBarrier bothInitialReadsCompleted = new CyclicBarrier(2);
-        AtomicInteger matchingReads = new AtomicInteger();
-
-        doAnswer(invocation -> {
-            Object result = invocation.callRealMethod();
-            if (requestId.equals(invocation.getArgument(0))
-                    && matchingReads.incrementAndGet() <= 2) {
-                bothInitialReadsCompleted.await(10, TimeUnit.SECONDS);
-            }
-            return result;
-        }).when(hazardMapper).selectByRequestId(anyString());
+        Integer existingRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM tb_hazard WHERE request_id = ?",
+                Integer.class,
+                requestId);
+        assertEquals(0, existingRows,
+                "requestId must be unused before the concurrency test");
+        MapperReadBarrier.configure(requestId);
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
@@ -163,6 +164,8 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
             HazardVO firstResult = first.get(15, TimeUnit.SECONDS);
             HazardVO secondResult = second.get(15, TimeUnit.SECONDS);
 
+            assertNotNull(firstResult);
+            assertNotNull(secondResult);
             assertEquals(firstResult.getId(), secondResult.getId(),
                     "duplicate requestId must resolve to the same hazard");
             Integer persistedRows = jdbcTemplate.queryForObject(
@@ -172,6 +175,7 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
             assertEquals(1, persistedRows,
                     "unique requestId must produce exactly one hazard row");
         } finally {
+            MapperReadBarrier.clear();
             executor.shutdownNow();
         }
     }
@@ -186,12 +190,95 @@ class HazardCreateAiConcurrencyIT extends AbstractContainerSupport {
         dto.setAddress("测试地址");
         return dto;
     }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class MapperReadBarrierConfiguration {
+
+        @Bean
+        static BeanPostProcessor hazardMapperReadBarrierPostProcessor() {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String beanName) {
+                    if (!(bean instanceof HazardMapper mapper)) {
+                        return bean;
+                    }
+                    return Proxy.newProxyInstance(
+                            HazardMapper.class.getClassLoader(),
+                            new Class<?>[]{HazardMapper.class},
+                            new BarrierInvocationHandler(mapper));
+                }
+            };
+        }
+    }
+
+    static final class MapperReadBarrier {
+
+        private static volatile String requestId;
+        private static volatile CyclicBarrier bothReadsCompleted;
+        private static final AtomicInteger matchingReads = new AtomicInteger();
+
+        private MapperReadBarrier() {
+        }
+
+        static void configure(String expectedRequestId) {
+            requestId = expectedRequestId;
+            bothReadsCompleted = new CyclicBarrier(2);
+            matchingReads.set(0);
+        }
+
+        static void clear() {
+            requestId = null;
+            bothReadsCompleted = null;
+            matchingReads.set(0);
+        }
+
+        static void awaitAfterMatchingRead(Method method, Object[] args, Object result)
+                throws Exception {
+            String expectedRequestId = requestId;
+            CyclicBarrier barrier = bothReadsCompleted;
+            if (expectedRequestId == null || barrier == null
+                    || !"selectByRequestId".equals(method.getName())
+                    || args == null || args.length != 1
+                    || !expectedRequestId.equals(args[0])) {
+                return;
+            }
+            if (matchingReads.incrementAndGet() <= 2) {
+                assertNull(result,
+                        "both initial requestId lookups must miss before any insert");
+                barrier.await(10, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static final class BarrierInvocationHandler implements InvocationHandler {
+
+        private final HazardMapper target;
+
+        private BarrierInvocationHandler(HazardMapper target) {
+            this.target = target;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if (method.getDeclaringClass() == Object.class) {
+                return method.invoke(target, args);
+            }
+            Object result;
+            try {
+                result = method.invoke(target, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+            MapperReadBarrier.awaitAfterMatchingRead(method, args, result);
+            return result;
+        }
+    }
 }
 ```
 
-说明：屏障在 `invocation.callRealMethod()` 之后等待，确保两次首次 SELECT 都已返回，才允许任一事务继续插入。
+说明：测试先预查数据库为空；代理在真实 `selectByRequestId` 返回后先断言结果为 `null`，再等待两次首次 SELECT 都完成，才允许任一事务继续插入。
 
-- [ ] **Step 2: 运行定向 IT，预期 RED**
+- [x] **Step 2: 运行定向 IT，预期 RED**
 
 ```powershell
 $log = '.workflow\evidence\2026-12-02-hazard-create-ai-request-id-lookup-red.log'
@@ -205,7 +292,7 @@ Write-Output "MVN_EXIT_CODE=$exitCode"
 
 Expected: 退出码非 0；至少一个 repetition 的 `Future.get` 抛出包含 `DuplicateKeyException` 的 `ExecutionException`，而不是 barrier 超时、SQL 语法错误或容器启动错误。
 
-- [ ] **Step 3: 确认失败归属**
+- [x] **Step 3: 确认失败归属**
 
 ```powershell
 Select-String -LiteralPath '.workflow\evidence\2026-12-02-hazard-create-ai-request-id-lookup-red.log' `
@@ -215,7 +302,7 @@ Select-String -LiteralPath '.workflow\evidence\2026-12-02-hazard-create-ai-reque
 
 Expected: 日志能定位到 `createAi` 唯一索引冲突后回查失败；若失败仅为容器或测试搭建问题，停止并修正测试，不得进入生产修复。
 
-- [ ] **Step 4: 提交 RED 回归测试**
+- [x] **Step 4: 提交 RED 回归测试**
 
 ```powershell
 git add safety-web/src/test/java/com/safety/web/integration/HazardCreateAiConcurrencyIT.java `
@@ -241,7 +328,7 @@ Expected: 提交成功；该提交在独立分支上保持可追溯的 RED 证�
 - Consumes: `HazardMapper.selectByRequestId(String)`。
 - Produces: `Hazard HazardRequestIdLookup.findByRequestId(String requestId)`；每次调用由 Spring 代理在 `REQUIRES_NEW` 事务中执行。
 
-- [ ] **Step 1: 新增独立回查 Bean**
+- [x] **Step 1: 新增独立回查 Bean**
 
 ```java
 package com.safety.service.service.support;
@@ -272,7 +359,7 @@ public class HazardRequestIdLookup {
 }
 ```
 
-- [ ] **Step 2: 注入独立 Bean，并让冲突分支只走新事务回查**
+- [x] **Step 2: 注入独立 Bean，并让冲突分支只走新事务回查**
 
 在 `HazardServiceImpl` 中增加字段和构造参数：
 
@@ -318,7 +405,7 @@ public HazardServiceImpl(HazardMapper hazardMapper,
 }
 ```
 
-- [ ] **Step 3: 更新直接构造 service 的三处单测**
+- [x] **Step 3: 更新直接构造 service 的三处单测**
 
 三个测试类都增加：
 
@@ -345,7 +432,7 @@ service = new HazardServiceImpl(hazardMapper, hazardActionMapper, userMapper,
 
 `HazardWithdrawTest` 与 `HazardServiceImplCacheTest` 使用前一个七参数版本。
 
-- [ ] **Step 4: 运行定向 GREEN**
+- [x] **Step 4: 运行定向 GREEN**
 
 ```powershell
 mvn -B -pl safety-web -am `
@@ -355,7 +442,7 @@ mvn -B -pl safety-web -am `
 
 Expected: `HazardCreateAiConcurrencyIT` 5 个 repetition 全部通过；无 `DuplicateKeyException` 泄漏到 `Future.get`；相同 requestId 的数据库记录数为 1。
 
-- [ ] **Step 5: 提交最小生产修复**
+- [x] **Step 5: 提交最小生产修复**
 
 ```powershell
 git add safety-service/src/main/java/com/safety/service/service/support/HazardRequestIdLookup.java `
@@ -381,7 +468,7 @@ Expected: 提交成功，差异仅包含本次事务回查修复及构造签名�
 - Consumes: Task 2 的绿色实现。
 - Produces: 单测、全部 `*IT`、RED/GREEN 对照和审查结论的可复核证据。
 
-- [ ] **Step 1: 运行全部 Java 单测**
+- [x] **Step 1: 运行全部 Java 单测**
 
 ```powershell
 mvn -B test
@@ -389,7 +476,7 @@ mvn -B test
 
 Expected: 退出码 0，Surefire 无失败/错误。
 
-- [ ] **Step 2: 运行全部 Java Testcontainers IT并记录 Green 日志**
+- [x] **Step 2: 运行全部 Java Testcontainers IT并记录 Green 日志**
 
 ```powershell
 $greenLog = '.workflow\evidence\2026-12-02-hazard-create-ai-request-id-lookup-green.log'
@@ -401,7 +488,7 @@ if ($exitCode -ne 0) { throw 'full verify failed' }
 
 Expected: `MVN_EXIT_CODE=0`；新增并发 IT 与既有 F1～F4 全部通过。
 
-- [ ] **Step 3: 写完成报告**
+- [x] **Step 3: 写完成报告**
 
 报告至少包含：
 
@@ -428,7 +515,7 @@ Expected: `MVN_EXIT_CODE=0`；新增并发 IT 与既有 F1～F4 全部通过。
 - 只读审查结论与剩余风险。
 ```
 
-- [ ] **Step 4: 更新项目状态和决定**
+- [x] **Step 4: 更新项目状态和决定**
 
 在 `.workflow/project-status.md`：
 
@@ -448,7 +535,7 @@ Expected: `MVN_EXIT_CODE=0`；新增并发 IT 与既有 F1～F4 全部通过。
 - 后续复核条件：真实并发 `*IT`、全量单测和全部容器 IT 全绿。
 ```
 
-- [ ] **Step 5: 提交证据和状态**
+- [x] **Step 5: 提交证据和状态**
 
 ```powershell
 git add .workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-red.log `

@@ -15,11 +15,13 @@
 - 次日只复测受检异常 rollbackFor 与清理任务对账状态映射。
 - GitHub Actions 双栈 CI 与 Testcontainers（MySQL 8 / RabbitMQ 3.13 / Redis 7）集成测试套件（F1～F4）已提交推送（`51cf3f3` / `1fde750` / `281f292`），并在 GitHub Actions Run `#46585157668` 双作业全绿通过（`python-ci`: `1110 passed, 3 skipped, 6 subtests passed`；`java-ci`: `188` 单测 + `4` 项真容器 `*IT` 全通过，`BUILD SUCCESS`；报告：`.workflow/evidence/2026-12-01-ci-testcontainers-report.md`）。
 - 2026-12-02 ai-module 供应商/端点级轻量熔断与 Failover 已完成，分支 `codex/provider-resilience`，提交 `15cb964` / `f9dfe0d` / `3b519aa`；全量 `1158 passed, 3 skipped, 6 subtests passed`，最终只读审查为 Ready（报告：`.workflow/evidence/2026-12-01-provider-resilience-report.md`）。
+- 2026-12-02 AI 建单 requestId 唯一冲突回查边界已修复：`createAi` 通过独立 `HazardRequestIdLookup` 的 `REQUIRES_NEW` 事务读取已提交记录；分支 `codex/hazard-create-ai-idempotency`，提交 `92009a4` / `d4c4b84` / `f639da0` / `a769d9d` / `1c94e2f`；GitHub Actions Run `46908098110` 双作业全绿（Java 188 单测 + 9 项真容器 IT，Python `1158 passed, 3 skipped, 6 subtests passed`；报告：`.workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-report.md`）。
 
 ## 正在处理
 
 - Resilience4j 熔断器技术进阶学习；Python 轻量工程实现已完成，面试口述验收仍待完成。
 - `codex/provider-resilience` 已推送；GitHub Actions Run `46882311753` 双栈 CI 全绿。
+- `codex/hazard-create-ai-idempotency` 已推送，真实 MySQL 并发 RED/GREEN 与双栈 CI 已完成；等待只读审查结论和后续合并决策。
 
 ## 阻塞
 
@@ -30,14 +32,15 @@
 - 下一次全新会话能否只凭工作流台账恢复学习状态，并避免无理由重复旧主题。
 - Testcontainers 与 GitHub Actions 的 90 秒面试口述尚待 2026-12-04 验收。
 - Resilience4j/Python 熔断实现已完成，但尚未完成口述验收，不计入已掌握主题。
-- （代码走查待办）`HazardServiceImpl.createAi` 在捕获 `DuplicateKeyException` 后于同一 `@Transactional` 事务内执行 `selectByRequestId` 回查，在 MySQL 默认 RR 快照读与 MyBatis 一级缓存下可能仍返回 `null`；后续需单开修复契约将其抽离至 `REQUIRES_NEW` 独立事务并用真并发 `*IT` 验证。
+- （代码走查待办）`HazardServiceImpl.create` 与 `createAi` 的 Redisson 创建锁在方法 `finally` 中释放，早于 `@Transactional` 代理提交事务；同时 `tryLock(3, 10, ...)` 使用固定 10 秒租期，锁可能提前失效。需单独契约评估“提交后释放/续租或移除无效锁”。
 
 ## 下一步
 
 - 已完成 `codex/provider-resilience` 推送与双栈 CI；后续按面试/生产节奏推进，不再保留实现尾巴。
 - MIMO 额度恢复后，用一条受控请求验证 OpenDesign → MIMO 真实 Failover；在此之前不消耗真实额度。
 - 2026-12-01 主线学习：先读取学习台账，复测 Outbox 三个薄弱点，再进入 Spring 事务、AOP、Security、SSE。
-- 后续可选改进：单开契约评估修复 `HazardServiceImpl.createAi` 唯一索引冲突回查边界，并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
+- 单开契约评估 Redisson 创建锁释放早于事务提交/固定租期问题，并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
+- `codex/hazard-create-ai-idempotency` 在只读审查 Ready 后再决定是否合并。
 
 ## 前端去“AI 感”优化（2026-11-30）
 
