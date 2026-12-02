@@ -31,6 +31,8 @@ class FakeResponse:
     lines: list = field(default_factory=list)
     clock: FakeClock | None = None
     first_line_delay: float = 0.0
+    close_error: Exception | None = None
+    json_error: Exception | None = None
     closed: bool = False
 
     def raise_for_status(self):
@@ -38,6 +40,8 @@ class FakeResponse:
             raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
 
     def json(self):
+        if self.json_error is not None:
+            raise self.json_error
         return self.json_data
 
     def iter_lines(self):
@@ -50,6 +54,8 @@ class FakeResponse:
             yield line
 
     def close(self):
+        if self.close_error is not None:
+            raise self.close_error
         self.closed = True
 
 
@@ -359,6 +365,56 @@ def test_agent_half_open_permit_released_on_malformed_success_response(monkeypat
     with pytest.raises(KeyError):
         agent._call_llm([])
 
+    snapshot = registry.breaker_for(endpoint).snapshot()
+    assert snapshot.state == CircuitState.OPEN
+    assert snapshot.half_open_in_flight == 0
+
+def test_agent_half_open_permit_released_when_close_raises(monkeypatch):
+    from core.provider_resilience import CircuitState, EndpointKey
+
+    clock = FakeClock()
+    registry = _registry(clock)
+    agent, _sleeps = _make_agent(monkeypatch, clock, registry, retries=1)
+    endpoint = EndpointKey("http://primary", "primary-model")
+    registry.breaker_for(endpoint).force_open("test_prepare")
+    clock.advance(30.0)
+
+    def post(url, **kwargs):
+        return FakeResponse(
+            json_data={},
+            close_error=RuntimeError("close failed"),
+        )
+
+    monkeypatch.setattr(agent_mod.requests, "post", post)
+    with pytest.raises(KeyError):
+        agent._call_llm([])
+
+    snapshot = registry.breaker_for(endpoint).snapshot()
+    assert snapshot.state == CircuitState.OPEN
+    assert snapshot.half_open_in_flight == 0
+
+
+def test_stream_permit_released_and_close_error_does_not_override_stream_error(monkeypatch):
+    from core.provider_resilience import CircuitState, EndpointKey
+
+    clock = FakeClock()
+    registry = _registry(clock)
+    agent, _sleeps = _make_agent(monkeypatch, clock, registry, retries=1)
+    endpoint = EndpointKey("http://primary", "primary-model")
+    registry.breaker_for(endpoint).force_open("test_prepare")
+    clock.advance(30.0)
+
+    def post(url, **kwargs):
+        return FakeResponse(
+            lines=[_stream_line("partial"), requests.ConnectionError("cut")],
+            close_error=RuntimeError("close failed"),
+        )
+
+    monkeypatch.setattr(agent_mod.requests, "post", post)
+    events = list(agent._call_llm_stream_events([]))
+
+    assert events[0] == ("chunk", "partial")
+    assert events[-1][0] == "error"
     snapshot = registry.breaker_for(endpoint).snapshot()
     assert snapshot.state == CircuitState.OPEN
     assert snapshot.half_open_in_flight == 0
@@ -724,6 +780,44 @@ def test_vision_half_open_permit_released_on_malformed_success_response(monkeypa
 
     monkeypatch.setattr(mimo_client.requests, "post", post)
     with pytest.raises(KeyError):
+        client.analyze("image.jpg", "prompt")
+
+    snapshot = registry.breaker_for(endpoint).snapshot()
+    assert snapshot.state == CircuitState.OPEN
+    assert snapshot.half_open_in_flight == 0
+
+def test_vision_half_open_permit_released_when_close_raises(monkeypatch):
+    from core.provider_resilience import CircuitState, EndpointKey
+
+    clock = FakeClock()
+    registry = _registry(clock)
+    monkeypatch.setattr(mimo_client, "VISION_CACHE", False)
+    monkeypatch.setattr(mimo_client, "VISION_RETRY_PER_PROVIDER", 2)
+    monkeypatch.setitem(mimo_client._PROVIDERS, "opendesign", {
+        "base_url": "http://vision-primary",
+        "api_key": "primary",
+        "model": "vision-primary-model",
+    })
+    client = mimo_client.VisionClient(
+        "opendesign",
+        fallback_providers=[],
+        circuit_registry=registry,
+        clock=clock,
+        sleep_fn=lambda _delay: None,
+    )
+    endpoint = EndpointKey("http://vision-primary", "vision-primary-model")
+    registry.breaker_for(endpoint).force_open("test_prepare")
+    clock.advance(30.0)
+    monkeypatch.setattr(client, "_encode_image", lambda _path: "encoded-image")
+
+    def post(url, **kwargs):
+        return FakeResponse(
+            json_error=RuntimeError("bad-json"),
+            close_error=RuntimeError("close failed"),
+        )
+
+    monkeypatch.setattr(mimo_client.requests, "post", post)
+    with pytest.raises(RuntimeError, match="bad-json"):
         client.analyze("image.jpg", "prompt")
 
     snapshot = registry.breaker_for(endpoint).snapshot()
