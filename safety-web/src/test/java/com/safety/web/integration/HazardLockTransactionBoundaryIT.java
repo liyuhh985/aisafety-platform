@@ -20,6 +20,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -50,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest(classes = SafetyApplication.class)
 @Import(HazardLockTransactionBoundaryIT.BeforeCommitPauseConfiguration.class)
+@TestPropertySource(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
 class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
 
     private static final AtomicLong USER_ID_SEQ = new AtomicLong(950000L);
