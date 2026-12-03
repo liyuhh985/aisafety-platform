@@ -21,8 +21,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -33,6 +35,7 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -68,6 +71,9 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private long insertTempAsset(long userId) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -117,15 +123,20 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
             assertFalse(acquiredByOtherBeforeCommit,
                     "distributed lock must NOT be released before DB transaction commits");
 
-            // 启动第二个并发建单请求共用同一张 TEMP 图片：必须等待第一笔事务完全提交后才拿到锁并看到 ATTACHED(409)
+            // 启动第二个并发建单请求共用同一张 TEMP 图片：使用 2 线程固定池确保真实并发执行 tryLock 并阻塞等锁
             HazardDTO secondDto = new HazardDTO();
             secondDto.setFileId(assetId);
             secondDto.setCategoryList(List.of("fire/fire_lane_blocked"));
             secondDto.setDescription("第二个并发抢同一图片请求");
-            Future<BusinessException> secondFuture = executor.submit(() ->
-                    assertThrows(BusinessException.class, () -> hazardService.create(userId, secondDto)));
+            CountDownLatch secondWorkerStarted = new CountDownLatch(1);
+            Future<BusinessException> secondFuture = executor.submit(() -> {
+                secondWorkerStarted.countDown();
+                return assertThrows(BusinessException.class, () -> hazardService.create(userId, secondDto));
+            });
+            assertTrue(secondWorkerStarted.await(5, TimeUnit.SECONDS),
+                    "second create request should be scheduled on a separate worker thread");
 
-            // 等短暂窗口确认第二个线程不会在第一笔提交前抢跑失败；随后放行第一笔事务提交
+            // 短暂确认第二线程已进入等锁状态且不会在第一笔提交前抢跑失败；随后放行第一笔事务提交
             Thread.sleep(200L);
             assertFalse(secondFuture.isDone(),
                     "second request should block on lock until first transaction commits");
@@ -149,20 +160,25 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
     @Test
     void createAiHoldsDistributedLockUntilTransactionCommitCompletes() throws Exception {
         long userId = USER_ID_SEQ.incrementAndGet();
-        String requestId = "req-it-lock-" + UUID.randomUUID().toString().substring(0, 8);
-        BeforeCommitGate gate = BeforeCommitGate.arm(userId);
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        try {
-            AiHazardDTO dto = new AiHazardDTO();
-            dto.setRequestId(requestId);
-            dto.setUserId(userId);
-            dto.setCategory("fire/fire_lane_blocked");
-            dto.setCategoryList(List.of("fire/fire_lane_blocked"));
-            dto.setDescription("AI 建单锁提交边界测试");
+        long assetId = insertTempAsset(userId);
+        String firstRequestId = "req-it-lock-1-" + UUID.randomUUID().toString().substring(0, 8);
+        String secondRequestId = "req-it-lock-2-" + UUID.randomUUID().toString().substring(0, 8);
 
-            Future<?> future = executor.submit(() -> hazardService.createAi(dto));
+        BeforeCommitGate gate = BeforeCommitGate.arm(userId);
+        gate.armSecondPrecheck(secondRequestId);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            AiHazardDTO firstDto = new AiHazardDTO();
+            firstDto.setRequestId(firstRequestId);
+            firstDto.setUserId(userId);
+            firstDto.setImageFileId(assetId);
+            firstDto.setCategory("fire/fire_lane_blocked");
+            firstDto.setCategoryList(List.of("fire/fire_lane_blocked"));
+            firstDto.setDescription("AI 并发建单第一请求");
+
+            Future<?> firstFuture = executor.submit(() -> hazardService.createAi(firstDto));
             assertTrue(gate.awaitBeforeCommit(10, TimeUnit.SECONDS),
-                    "createAi transaction should reach beforeCommit");
+                    "createAi first transaction should reach beforeCommit");
 
             RLock probeLock = redissonClient.getLock(RedisConstant.KEY_PREFIX + "lock:hazard:create:" + userId);
             boolean acquiredBeforeCommit = probeLock.tryLock(0, TimeUnit.SECONDS);
@@ -172,12 +188,84 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
             assertFalse(acquiredBeforeCommit,
                     "createAi must hold distributed lock until DB transaction commits");
 
+            // 真正发起第二个并发 createAi 请求共用同一张 TEMP 图片：必须走过锁前 requestId 预检并在锁上阻塞等待
+            AiHazardDTO secondDto = new AiHazardDTO();
+            secondDto.setRequestId(secondRequestId);
+            secondDto.setUserId(userId);
+            secondDto.setImageFileId(assetId);
+            secondDto.setCategory("fire/fire_lane_blocked");
+            secondDto.setCategoryList(List.of("fire/fire_lane_blocked"));
+            secondDto.setDescription("AI 并发建单第二请求");
+            Future<BusinessException> secondFuture = executor.submit(() ->
+                    assertThrows(BusinessException.class, () -> hazardService.createAi(secondDto)));
+
+            assertTrue(gate.awaitSecondPrecheck(5, TimeUnit.SECONDS),
+                    "second createAi request must execute lockless precheck and enter distributed lock contention");
+
+            // 等短暂窗口确认第二请求阻塞在锁上而非抢跑报错；随后放行第一笔事务提交
+            Thread.sleep(150L);
+            assertFalse(secondFuture.isDone(),
+                    "second createAi request should block on distributed lock until first transaction commits");
+
             gate.releaseCommit();
-            assertNotNull(future.get(10, TimeUnit.SECONDS));
+            assertNotNull(firstFuture.get(10, TimeUnit.SECONDS));
+
+            BusinessException secondEx = secondFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(409, secondEx.getCode());
+
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM tb_hazard WHERE user_id = ?", Integer.class, userId);
+            assertEquals(1, count);
         } finally {
             gate.releaseCommit();
             BeforeCommitGate.clear();
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void createCommitsIndependentlyEvenWhenCallerHasActiveTransaction() throws Exception {
+        long userId = USER_ID_SEQ.incrementAndGet();
+        long assetId = insertTempAsset(userId);
+        TransactionTemplate outerTxTemplate = new TransactionTemplate(transactionManager);
+        ExecutorService verifierPool = Executors.newSingleThreadExecutor();
+        try {
+            outerTxTemplate.executeWithoutResult(status -> {
+                HazardDTO dto = new HazardDTO();
+                dto.setFileId(assetId);
+                dto.setCategoryList(List.of("fire/fire_lane_blocked"));
+                dto.setDescription("外层存在事务时的独立提交校验");
+
+                assertNotNull(hazardService.create(userId, dto));
+
+                // 即使外层事务仍未退出，lock 已释放且独立连接必须已经能读到新提交记录（REQUIRES_NEW）
+                RLock probeLock = redissonClient.getLock(RedisConstant.KEY_PREFIX + "lock:hazard:create:" + userId);
+                boolean lockFree = probeLock.tryLock();
+                if (lockFree) {
+                    probeLock.unlock();
+                }
+                assertTrue(lockFree, "distributed lock should be released once inner transaction commits");
+
+                try {
+                    Integer visibleInSeparateConnection = verifierPool.submit(() ->
+                            jdbcTemplate.queryForObject(
+                                    "SELECT COUNT(*) FROM tb_hazard WHERE user_id = ?", Integer.class, userId))
+                            .get(5, TimeUnit.SECONDS);
+                    assertEquals(1, visibleInSeparateConnection,
+                            "inner transaction must commit independently before outer transaction finishes");
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+
+                // 故意标记外层事务回滚，验证已独立提交的建单结果不受影响
+                status.setRollbackOnly();
+            });
+
+            Integer countAfterOuterRollback = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM tb_hazard WHERE user_id = ?", Integer.class, userId);
+            assertEquals(1, countAfterOuterRollback);
+        } finally {
+            verifierPool.shutdownNow();
         }
     }
 
@@ -206,6 +294,8 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
         private static volatile BeforeCommitGate activeGate;
         private final CountDownLatch enteredBeforeCommit = new CountDownLatch(1);
         private final CountDownLatch releaseCommitLatch = new CountDownLatch(1);
+        private volatile String targetSecondRequestId;
+        private final CountDownLatch enteredSecondPrecheck = new CountDownLatch(1);
 
         static BeforeCommitGate arm(long userId) {
             BeforeCommitGate gate = new BeforeCommitGate();
@@ -217,6 +307,17 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
         static void clear() {
             targetUserId = null;
             activeGate = null;
+        }
+
+        void armSecondPrecheck(String requestId) {
+            this.targetSecondRequestId = requestId;
+        }
+
+        static void notifySelectByRequestIdIfTarget(String requestId) {
+            BeforeCommitGate gate = activeGate;
+            if (gate != null && Objects.equals(gate.targetSecondRequestId, requestId)) {
+                gate.enteredSecondPrecheck.countDown();
+            }
         }
 
         static void registerIfTarget(Long userId) {
@@ -247,6 +348,10 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
             return enteredBeforeCommit.await(timeout, unit);
         }
 
+        boolean awaitSecondPrecheck(long timeout, TimeUnit unit) throws InterruptedException {
+            return enteredSecondPrecheck.await(timeout, unit);
+        }
+
         void releaseCommit() {
             releaseCommitLatch.countDown();
         }
@@ -265,7 +370,11 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
                 BeforeCommitGate.registerIfTarget(h.getUserId());
             }
             try {
-                return method.invoke(delegate, args);
+                Object result = method.invoke(delegate, args);
+                if ("selectByRequestId".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String reqId) {
+                    BeforeCommitGate.notifySelectByRequestIdIfTarget(reqId);
+                }
+                return result;
             } catch (InvocationTargetException e) {
                 throw e.getTargetException();
             }
