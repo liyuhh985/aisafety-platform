@@ -17,13 +17,19 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -59,7 +65,7 @@ class HazardServiceLockBoundaryTest {
     private HazardServiceImpl service;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         service = new HazardServiceImpl(
                 hazardMapper,
                 hazardActionMapper,
@@ -70,13 +76,16 @@ class HazardServiceLockBoundaryTest {
                 requestIdLookup,
                 createTxRunner);
         service.init();
+    }
 
+    private void stubLockAcquisition() throws Exception {
         when(redissonClient.getLock(anyString())).thenReturn(lock);
         when(lock.tryLock(3, TimeUnit.SECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(true);
     }
 
-    private void stubSuccessfulPersistence() {
+    private void stubSuccessfulPersistence() throws Exception {
+        stubLockAcquisition();
         doAnswer(invocation -> {
             Supplier<?> supplier = invocation.getArgument(0);
             return supplier.get();
@@ -130,6 +139,7 @@ class HazardServiceLockBoundaryTest {
 
     @Test
     void createReleasesLockAfterTransactionFailure() throws Exception {
+        stubLockAcquisition();
         doThrow(new BusinessException(409, "image file already used"))
                 .when(createTxRunner).runInTransaction(any());
 
@@ -143,5 +153,16 @@ class HazardServiceLockBoundaryTest {
         order.verify(createTxRunner).runInTransaction(any());
         order.verify(lock).unlock();
         verify(redisTemplate, never()).delete(anyString());
+    }
+
+    @Test
+    void transactionRunnerRequiresNewIndependentTransactionAndRollbacksOnCheckedException() throws NoSuchMethodException {
+        Method runMethod = HazardCreateTransactionRunner.class.getMethod("runInTransaction", Supplier.class);
+        Transactional tx = runMethod.getAnnotation(Transactional.class);
+        assertNotNull(tx, "HazardCreateTransactionRunner.runInTransaction must declare @Transactional");
+        assertEquals(Propagation.REQUIRES_NEW, tx.propagation(),
+                "must use REQUIRES_NEW so caller outer transaction cannot defer commit past lock unlock");
+        assertTrue(Arrays.asList(tx.rollbackFor()).contains(Exception.class),
+                "must preserve rollbackFor = Exception.class");
     }
 }
