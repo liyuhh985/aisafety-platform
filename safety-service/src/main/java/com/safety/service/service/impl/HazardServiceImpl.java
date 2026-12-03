@@ -24,6 +24,7 @@ import com.safety.service.mapper.HazardMapper;
 import com.safety.service.mapper.UserMapper;
 import com.safety.service.service.FileAssetService;
 import com.safety.service.service.HazardService;
+import com.safety.service.service.support.HazardCreateTransactionRunner;
 import com.safety.service.service.support.HazardRequestIdLookup;
 import com.safety.service.service.support.HazardTypeNormalizer;
 import jakarta.annotation.PostConstruct;
@@ -43,6 +44,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 @Slf4j
 @Service
@@ -55,12 +57,24 @@ public class HazardServiceImpl implements HazardService {
     private final RedissonClient redissonClient;
     private final FileAssetService fileAssetService;
     private final HazardRequestIdLookup requestIdLookup;
+    private final HazardCreateTransactionRunner createTxRunner;
     /** 已撤回：仅创建人本人、仅 status=0 时可达；普通用户与处理人不可见，管理员可见可统计 */
     private static final int STATUS_WITHDRAWN = 5;
     private static final ObjectMapper objectMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule());
 
     private Cache<Long, HazardVO> localCache;
+
+    public HazardServiceImpl(HazardMapper hazardMapper,
+                             HazardActionMapper hazardActionMapper,
+                             UserMapper userMapper,
+                             StringRedisTemplate redisTemplate,
+                             RedissonClient redissonClient,
+                             FileAssetService fileAssetService,
+                             HazardRequestIdLookup requestIdLookup) {
+        this(hazardMapper, hazardActionMapper, userMapper, redisTemplate, redissonClient,
+                fileAssetService, requestIdLookup, null);
+    }
 
     @Autowired
     public HazardServiceImpl(HazardMapper hazardMapper,
@@ -69,7 +83,8 @@ public class HazardServiceImpl implements HazardService {
                              StringRedisTemplate redisTemplate,
                              RedissonClient redissonClient,
                              FileAssetService fileAssetService,
-                             HazardRequestIdLookup requestIdLookup) {
+                             HazardRequestIdLookup requestIdLookup,
+                             HazardCreateTransactionRunner createTxRunner) {
         this.hazardMapper = hazardMapper;
         this.hazardActionMapper = hazardActionMapper;
         this.userMapper = userMapper;
@@ -77,6 +92,7 @@ public class HazardServiceImpl implements HazardService {
         this.redissonClient = redissonClient;
         this.fileAssetService = fileAssetService;
         this.requestIdLookup = requestIdLookup;
+        this.createTxRunner = createTxRunner;
     }
 
     @PostConstruct
@@ -88,11 +104,18 @@ public class HazardServiceImpl implements HazardService {
                 .build();
     }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public HazardVO create(Long userId, HazardDTO dto) {
-        FileAsset imageAsset = resolveClientImage(dto, userId);
-        // 分布式锁: 防止同一用户并发重复上报
+    private record CreateOutcome(HazardVO vo, boolean newlyCreated) {
+    }
+
+    private <T> T runInCreateTransaction(Supplier<T> action) {
+        return createTxRunner != null ? createTxRunner.runInTransaction(action) : action.get();
+    }
+
+    /**
+     * 先获取用户级 Redisson Watchdog 锁，再通过独立 Spring 事务代理提交业务写入，
+     * 事务完全提交并刷新缓存后才释放锁，避免锁释放早于事务提交导致的并发脏读。
+     */
+    private HazardVO executeWithUserCreateLock(Long userId, Supplier<CreateOutcome> txAction) {
         String lockKey = RedisConstant.KEY_PREFIX + "lock:hazard:create:" + userId;
         RLock lock;
         try {
@@ -104,6 +127,7 @@ public class HazardServiceImpl implements HazardService {
         try {
             boolean acquired;
             try {
+                // 不传入固定 leaseTime，启用 Redisson Watchdog 默认 30s 自动续期
                 acquired = lock.tryLock(3, TimeUnit.SECONDS);
             } catch (RuntimeException e) {
                 log.error("隐患创建分布式锁获取失败, key={}", lockKey, e);
@@ -112,24 +136,12 @@ public class HazardServiceImpl implements HazardService {
             if (!acquired) {
                 throw new BusinessException("操作太频繁，请稍后再试");
             }
-            Hazard hazard = new Hazard();
-            BeanUtils.copyProperties(dto, hazard);
-            hazard.setImageUrl(imageAsset == null ? null : fileAssetService.accessPath(imageAsset));
-            hazard.setUserId(userId);
-            hazard.setStatus(0);
-            if (hazard.getSeverity() == null) {
-                hazard.setSeverity(1);
+            CreateOutcome outcome = runInCreateTransaction(txAction);
+            if (outcome.newlyCreated()) {
+                invalidateDetailCache(outcome.vo().getId());
+                invalidateListCache();
             }
-            hazard.setHazardTypes(
-                    HazardTypeNormalizer.normalizeForStorage(dto.getCategoryList(), null));
-            hazardMapper.insert(hazard);
-            if (imageAsset != null) {
-                fileAssetService.markAttached(imageAsset.getId(), userId);
-            }
-            hazard = hazardMapper.selectById(hazard.getId());
-            invalidateDetailCache(hazard.getId());
-            invalidateListCache();
-            return toVO(hazard);
+            return outcome.vo();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new BusinessException("系统繁忙，请重试");
@@ -145,54 +157,60 @@ public class HazardServiceImpl implements HazardService {
     }
 
     @Override
-    @Transactional
+    public HazardVO create(Long userId, HazardDTO dto) {
+        if (dto.getImageUrl() != null && !dto.getImageUrl().isBlank()) {
+            throw new BusinessException(400, "图片必须先上传并通过 fileId 绑定");
+        }
+        return executeWithUserCreateLock(userId, () -> {
+            FileAsset imageAsset = resolveClientImage(dto, userId);
+            Hazard hazard = new Hazard();
+            BeanUtils.copyProperties(dto, hazard);
+            hazard.setImageUrl(imageAsset == null ? null : fileAssetService.accessPath(imageAsset));
+            hazard.setUserId(userId);
+            hazard.setStatus(0);
+            if (hazard.getSeverity() == null) {
+                hazard.setSeverity(1);
+            }
+            hazard.setHazardTypes(
+                    HazardTypeNormalizer.normalizeForStorage(dto.getCategoryList(), null));
+            hazardMapper.insert(hazard);
+            if (imageAsset != null) {
+                fileAssetService.markAttached(imageAsset.getId(), userId);
+            }
+            Hazard saved = hazardMapper.selectById(hazard.getId());
+            return new CreateOutcome(toVO(saved), true);
+        });
+    }
+
+    @Override
     public HazardVO createAi(AiHazardDTO dto) {
         if (dto.getUserId() == null) {
             throw new BusinessException("missing user id");
         }
-        // 幂等：MQ 重复消费不能建两条。requestId 非空时先查已有。
-        String requestId = dto.getRequestId();
-        boolean hasRequestId = requestId != null && !requestId.isBlank();
-        if (hasRequestId) {
-            Hazard existing = hazardMapper.selectByRequestId(requestId);
-            if (existing != null) {
-                return toVO(existing);
-            }
-        }
-        FileAsset imageAsset = null;
         if (dto.getImageFileId() == null
                 && dto.getImageUrl() != null && !dto.getImageUrl().isBlank()) {
             throw new BusinessException(400, "AI 图片缺少受控 fileId");
         }
-        if (dto.getImageFileId() != null) {
-            if (fileAssetService == null) {
-                throw new BusinessException(500, "file asset service unavailable");
+        String requestId = dto.getRequestId();
+        boolean hasRequestId = requestId != null && !requestId.isBlank();
+        return executeWithUserCreateLock(dto.getUserId(), () -> {
+            // 幂等：MQ 重复消费不能建两条。在锁+事务内先查已有，并发冲突再靠唯一索引+新事务回查兜底。
+            if (hasRequestId) {
+                Hazard existing = hazardMapper.selectByRequestId(requestId);
+                if (existing != null) {
+                    return new CreateOutcome(toVO(existing), false);
+                }
             }
-            imageAsset = fileAssetService.requireOwned(dto.getImageFileId(), dto.getUserId());
-            if (!FileAssetService.STATUS_TEMP.equals(imageAsset.getStatus())) {
-                throw new BusinessException(409, "image file already used");
-            }
-            dto.setImageUrl(fileAssetService.accessPath(imageAsset));
-        }
-        // 分布式锁: 防止同一用户并发重复上报
-        String lockKey = RedisConstant.KEY_PREFIX + "lock:hazard:create:" + dto.getUserId();
-        RLock lock;
-        try {
-            lock = redissonClient.getLock(lockKey);
-        } catch (RuntimeException e) {
-            log.error("隐患创建分布式锁不可用, key={}", lockKey, e);
-            throw new BusinessException("hazard creation temporarily unavailable");
-        }
-        try {
-            boolean acquired;
-            try {
-                acquired = lock.tryLock(3, TimeUnit.SECONDS);
-            } catch (RuntimeException e) {
-                log.error("隐患创建分布式锁获取失败, key={}", lockKey, e);
-                throw new BusinessException("hazard creation temporarily unavailable");
-            }
-            if (!acquired) {
-                throw new BusinessException("操作太频繁，请稍后再试");
+            FileAsset imageAsset = null;
+            if (dto.getImageFileId() != null) {
+                if (fileAssetService == null) {
+                    throw new BusinessException(500, "file asset service unavailable");
+                }
+                imageAsset = fileAssetService.requireOwned(dto.getImageFileId(), dto.getUserId());
+                if (!FileAssetService.STATUS_TEMP.equals(imageAsset.getStatus())) {
+                    throw new BusinessException(409, "image file already used");
+                }
+                dto.setImageUrl(fileAssetService.accessPath(imageAsset));
             }
             Hazard hazard = new Hazard();
             BeanUtils.copyProperties(dto, hazard);
@@ -211,30 +229,17 @@ public class HazardServiceImpl implements HazardService {
                 if (hasRequestId) {
                     Hazard existing = requestIdLookup.findByRequestId(requestId);
                     if (existing != null) {
-                        return toVO(existing);
+                        return new CreateOutcome(toVO(existing), false);
                     }
                 }
                 throw e;
             }
-            hazard = hazardMapper.selectById(hazard.getId());
+            Hazard saved = hazardMapper.selectById(hazard.getId());
             if (imageAsset != null) {
                 fileAssetService.markAttached(imageAsset.getId(), dto.getUserId());
             }
-            invalidateDetailCache(hazard.getId());
-            invalidateListCache();
-            return toVO(hazard);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new BusinessException("系统繁忙，请重试");
-        } finally {
-            try {
-                if (lock.isHeldByCurrentThread()) {
-                    lock.unlock();
-                }
-            } catch (RuntimeException e) {
-                log.warn("隐患创建分布式锁释放失败, key={}", lockKey, e);
-            }
-        }
+            return new CreateOutcome(toVO(saved), true);
+        });
     }
 
     @Override
