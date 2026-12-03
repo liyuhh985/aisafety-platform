@@ -193,14 +193,14 @@ public class HazardServiceImpl implements HazardService {
         }
         String requestId = dto.getRequestId();
         boolean hasRequestId = requestId != null && !requestId.isBlank();
-        return executeWithUserCreateLock(dto.getUserId(), () -> {
-            // 幂等：MQ 重复消费不能建两条。在锁+事务内先查已有，并发冲突再靠唯一索引+新事务回查兜底。
-            if (hasRequestId) {
-                Hazard existing = hazardMapper.selectByRequestId(requestId);
-                if (existing != null) {
-                    return new CreateOutcome(toVO(existing), false);
-                }
+        // 无事务幂等预检：已提交过的重复请求直接返回（不提前开启 RR 事务、不空抢 Redis 锁）
+        if (hasRequestId) {
+            Hazard existing = hazardMapper.selectByRequestId(requestId);
+            if (existing != null) {
+                return toVO(existing);
             }
+        }
+        return executeWithUserCreateLock(dto.getUserId(), () -> {
             FileAsset imageAsset = null;
             if (dto.getImageFileId() != null) {
                 if (fileAssetService == null) {

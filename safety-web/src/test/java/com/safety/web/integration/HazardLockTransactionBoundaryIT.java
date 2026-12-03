@@ -4,10 +4,8 @@ import com.safety.common.constant.RedisConstant;
 import com.safety.common.exception.BusinessException;
 import com.safety.pojo.dto.AiHazardDTO;
 import com.safety.pojo.dto.HazardDTO;
-import com.safety.pojo.entity.FileAsset;
 import com.safety.pojo.entity.Hazard;
 import com.safety.service.mapper.HazardMapper;
-import com.safety.service.service.FileAssetService;
 import com.safety.service.service.HazardService;
 import com.safety.web.SafetyApplication;
 import org.junit.jupiter.api.Test;
@@ -20,6 +18,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -28,6 +28,10 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -60,25 +64,43 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
     private HazardService hazardService;
 
     @Autowired
-    private FileAssetService fileAssetService;
-
-    @Autowired
     private RedissonClient redissonClient;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    private long insertTempAsset(long userId) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        Timestamp expiresAt = Timestamp.valueOf(LocalDateTime.now().plusHours(2));
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(
+                    "INSERT INTO tb_file_asset (user_id, bucket, object_key, original_name, content_type, size_bytes, status, visibility, expires_at) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS);
+            ps.setLong(1, userId);
+            ps.setString(2, "safety-images");
+            ps.setString(3, "hazards/lock-test-" + userId + ".jpg");
+            ps.setString(4, "test.jpg");
+            ps.setString(5, "image/jpeg");
+            ps.setLong(6, 1024L);
+            ps.setString(7, "TEMP");
+            ps.setString(8, "AUTHENTICATED");
+            ps.setTimestamp(9, expiresAt);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
+    }
+
     @Test
     void createHoldsDistributedLockUntilTransactionCommitCompletes() throws Exception {
         long userId = USER_ID_SEQ.incrementAndGet();
-        FileAsset asset = fileAssetService.register(
-                userId, "hazards/lock-test-" + userId + ".jpg", "test.jpg", "image/jpeg", 1024L);
+        long assetId = insertTempAsset(userId);
 
         BeforeCommitGate gate = BeforeCommitGate.arm(userId);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             HazardDTO firstDto = new HazardDTO();
-            firstDto.setFileId(asset.getId());
+            firstDto.setFileId(assetId);
             firstDto.setCategoryList(List.of("fire/fire_lane_blocked"));
             firstDto.setDescription("第一个并发建单请求");
 
@@ -97,7 +119,7 @@ class HazardLockTransactionBoundaryIT extends AbstractContainerSupport {
 
             // 启动第二个并发建单请求共用同一张 TEMP 图片：必须等待第一笔事务完全提交后才拿到锁并看到 ATTACHED(409)
             HazardDTO secondDto = new HazardDTO();
-            secondDto.setFileId(asset.getId());
+            secondDto.setFileId(assetId);
             secondDto.setCategoryList(List.of("fire/fire_lane_blocked"));
             secondDto.setDescription("第二个并发抢同一图片请求");
             Future<BusinessException> secondFuture = executor.submit(() ->
