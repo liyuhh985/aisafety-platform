@@ -104,7 +104,7 @@ public class HazardServiceImpl implements HazardService {
         try {
             boolean acquired;
             try {
-                acquired = lock.tryLock(3, 10, TimeUnit.SECONDS);
+                acquired = lock.tryLock(3, TimeUnit.SECONDS);
             } catch (RuntimeException e) {
                 log.error("隐患创建分布式锁获取失败, key={}", lockKey, e);
                 throw new BusinessException("hazard creation temporarily unavailable");
@@ -186,7 +186,7 @@ public class HazardServiceImpl implements HazardService {
         try {
             boolean acquired;
             try {
-                acquired = lock.tryLock(3, 10, TimeUnit.SECONDS);
+                acquired = lock.tryLock(3, TimeUnit.SECONDS);
             } catch (RuntimeException e) {
                 log.error("隐患创建分布式锁获取失败, key={}", lockKey, e);
                 throw new BusinessException("hazard creation temporarily unavailable");
