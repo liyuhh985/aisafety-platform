@@ -10,9 +10,9 @@
 
 - 基线：`origin/main@15857c5`
 - 任务分支：`codex/docs-workflow-sync`
-- 合并 commit / PR：待推送后填写
+- 合并 commit / PR：PR #16（等待本次证据回写提交后合并）
 - 本地分支：保留（原因：等待 CI 和 PR 合并）
-- 远端分支：待推送
+- 远端分支：`origin/codex/docs-workflow-sync`
 - 工作树：`E:\java\newProject-worktrees\docs-workflow-sync`，保留
 
 ## 验证证据
@@ -36,7 +36,7 @@
 - 审查方式：主代理自检、路径映射比对、Secrets 正则扫描和本地测试。
 - 发现的问题：旧分支会回退 3 个已完成计划/契约；面试文档含字面量 `\n` 和本机绝对路径；项目状态基于旧分支。
 - 已修复的问题：从 `origin/main` 恢复已完成文件；合并 project-status；清理字面量换行和本机路径。
-- 剩余风险：Testcontainers IT 仍待 GitHub Actions 验证；当前主工作树原 29 项未提交内容还未删除，合并后需重新核对再清理。
+- 剩余风险：当前主工作树原 29 项未提交内容还未删除，合并后需重新核对再清理。
 
 ## 未完成或后续
 
@@ -50,4 +50,4 @@
 - [x] `.agents/` 未进入提交。
 - [x] `AGENTS.md` 已改为通用入口。
 - [x] 本地 Java、Python、前端测试通过。
-- [ ] 远端 CI 通过并合并 PR。
+- [x] 远端 CI 通过；PR #16 待合并。

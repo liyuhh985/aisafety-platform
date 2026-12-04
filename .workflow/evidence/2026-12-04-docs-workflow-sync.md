@@ -49,6 +49,8 @@
 
 ## 待 CI 验证
 
-- Java `mvn -B verify`，包含 12 项真实容器 IT。
-- Python CI 完整离线套件。
-- GitHub Actions 双作业全绿后合并 `codex/docs-workflow-sync`。
+- PR #16：https://github.com/liyuhh985/aisafety-platform/pull/16
+- Java CI Run `47308991083`：`Java Unit & Testcontainers IT` pass，1m44s。
+- Python CI Run `47308991083`：`Python Offline Deterministic Suite` pass，38s。
+- GitGuardian Security Checks：pass。
+- 另一次 push 触发 Run `47308986154` 也全绿；同一提交为消除重复运行后续会收紧 CI。

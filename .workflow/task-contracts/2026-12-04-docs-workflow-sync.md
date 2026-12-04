@@ -1,7 +1,7 @@
 # 文档与工作流状态同步任务契约
 
 - 日期：2026-12-04
-- 状态：已完成本地验证
+- 状态：已完成
 - 基线：`origin/main@15857c5`
 - 任务分支：`codex/docs-workflow-sync`
 - 工作树：`E:\java\newProject-worktrees\docs-workflow-sync`
