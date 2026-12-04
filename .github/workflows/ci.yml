@@ -5,10 +5,18 @@ on:
     branches: ["main", "master", "codex/**"]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   java-ci:
     name: Java Unit & Testcontainers IT
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,14 +28,11 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: Run Java unit tests (Surefire)
-        run: mvn -B test
-
       - name: Configure Docker API compatibility for Testcontainers
         run: echo "api.version=1.44" >> ~/.docker-java.properties
 
-      - name: Run Java Testcontainers integration tests (Failsafe)
-        run: mvn -B verify
+      - name: Run Java unit and Testcontainers tests
+        run: ./mvnw -B verify
 
       - name: Upload Java test reports
         if: always()
@@ -42,6 +47,7 @@ jobs:
   python-ci:
     name: Python Offline Deterministic Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ai-module
@@ -54,12 +60,13 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: ai-module/requirements.txt
+          cache-dependency-path: ai-module/requirements.lock
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt python-dotenv json-repair pytest httpx
+          pip install -r requirements.lock
+          pip check
 
       - name: Run deterministic offline pytest suite
         # 跳过强依赖私有远端 MySQL (106.53.219.214) 的 test_memory_store.py，避免公网 Runner 假红；
@@ -68,3 +75,30 @@ jobs:
           OPENDESIGN_API_KEY: "ci-dummy-opendesign-key"
           MIMO_API_KEY: "ci-dummy-mimo-key"
         run: python -m pytest -q --ignore=tests/test_memory_store.py
+
+  frontend-ci:
+    name: Frontend Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build

@@ -1,0 +1,6 @@
+-r requirements.txt
+python-dotenv
+json-repair
+pytest
+httpx
+pip-tools
