@@ -133,4 +133,3 @@ def test_submit_with_context_propagates_to_thread_pool():
             assert submit_with_context(pool, get_trace_id).result(timeout=2) == "pool-trace-1"
     finally:
         reset_trace_id(tok)
-

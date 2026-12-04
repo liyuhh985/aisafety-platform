@@ -25,3 +25,12 @@
 - 放弃的选项：全局切换 READ_COMMITTED、同事务 `FOR UPDATE`、依赖 MQ 重试兜底。
 - 影响范围：仅 AI 建单冲突回查路径；外层 RR、MQ 协议和唯一索引保持不变。
 - 后续复核条件：真实并发 `*IT`、全量单测和全部容器 IT 全绿；GitHub Actions Run `46908098110` 与收尾文档 Runs `46909364577` / `46910444858` 均已满足。
+## 2026-12-04 - BM25 采用独立提交移植而非整分支合并
+
+- 决定：以 `codex/hazard-lock-transaction-boundary @ 2f9bfb4` 为集成基线，只 cherry-pick BM25 来源提交 `d81c9ad`，不整分支 merge `codex/bm25-retrieval`。
+- 原因：来源分支包含地址确认等无关提交；BM25 提交本身只涉及 13 个文件，且 `hybrid_search.py` 与集成基线一致。
+- 决定：`config.py`、`server.py`、`.env.example` 采用双方增量合并，Provider Resilience、TraceId 和 BM25 配置/预热必须同时保留。
+- 决定：`jieba`/`rank-bm25` 缺失时不得阻断服务导入；实际 BM25 调用抛出 `BM25Unavailable`，混合检索降级为向量结果，启动预热失败仅告警。
+- 放弃的选项：整分支 merge、依赖缺失时直接服务启动失败、运行时回退旧 SQL LIKE 关键词检索。
+- 影响范围：`ai-module` BM25 关键词分支、启动预热、依赖和环境示例。
+- 后续复核条件：真实 MySQL 可用时重跑 66 条检索评估；若多实例或数据量达到十万级，再迁移独立搜索服务。
