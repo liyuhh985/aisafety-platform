@@ -30,6 +30,18 @@ OPENDESIGN_VISION_MODEL = os.getenv("OPENDESIGN_VISION_MODEL", "deepseek-v4.1-fl
 # 视觉识别使用哪个供应商：opendesign（默认）/ mimo
 VISION_PROVIDER = os.getenv("VISION_PROVIDER", "opendesign").strip().lower()
 
+# 视觉调用重试与供应商降级。配置值按顺序去重；主供应商始终排在最前。
+VISION_RETRY_PER_PROVIDER = int(os.getenv("VISION_RETRY_PER_PROVIDER", "2"))
+VISION_RETRY_BACKOFF_SECONDS = float(os.getenv("VISION_RETRY_BACKOFF_SECONDS", "1.0"))
+VISION_FALLBACK_PROVIDERS = tuple(
+    item.strip().lower()
+    for item in os.getenv("VISION_FALLBACK_PROVIDERS", "opendesign,mimo").split(",")
+    if item.strip()
+)
+if VISION_RETRY_PER_PROVIDER < 1:
+    raise ValueError("VISION_RETRY_PER_PROVIDER must be >= 1")
+if VISION_RETRY_BACKOFF_SECONDS < 0:
+    raise ValueError("VISION_RETRY_BACKOFF_SECONDS must be >= 0")
 # 视觉请求结果缓存：同一张图 + 同一提示词只真正请求一次
 # OpenDesign 按请求次数计费，缓存能让重跑成本归零，不影响结果正确性
 VISION_CACHE = os.getenv("VISION_CACHE", "true").strip().lower() in {
@@ -161,6 +173,54 @@ PRIMARY_LLM_API_KEY = os.getenv("PRIMARY_LLM_API_KEY", "").strip()
 PRIMARY_LLM_MODEL = os.getenv("PRIMARY_LLM_MODEL", "").strip()
 PRIMARY_LLM_EFFORT = os.getenv("PRIMARY_LLM_EFFORT", "").strip()
 
+# ===== 端点级轻量熔断、错误分级与退避 =====
+# 进程内隔离键为 (base_url, model)；默认开启，但单端点全熔断时会强制探针，不会永久假死。
+LLM_CIRCUIT_BREAKER_ENABLED = _env_bool("LLM_CIRCUIT_BREAKER_ENABLED", "true")
+LLM_CIRCUIT_BREAKER_WINDOW_SIZE = int(os.getenv("LLM_CIRCUIT_BREAKER_WINDOW_SIZE", "20"))
+LLM_CIRCUIT_BREAKER_MINIMUM_CALLS = int(os.getenv("LLM_CIRCUIT_BREAKER_MINIMUM_CALLS", "5"))
+LLM_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD = float(
+    os.getenv("LLM_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD", "0.5")
+)
+LLM_CIRCUIT_BREAKER_SLOW_RATE_THRESHOLD = float(
+    os.getenv("LLM_CIRCUIT_BREAKER_SLOW_RATE_THRESHOLD", "0.6")
+)
+LLM_CIRCUIT_BREAKER_SLOW_CALL_SECONDS = float(
+    os.getenv("LLM_CIRCUIT_BREAKER_SLOW_CALL_SECONDS", "15.0")
+)
+LLM_CIRCUIT_BREAKER_OPEN_SECONDS = float(
+    os.getenv("LLM_CIRCUIT_BREAKER_OPEN_SECONDS", "30.0")
+)
+LLM_CIRCUIT_BREAKER_HALF_OPEN_CALLS = int(
+    os.getenv("LLM_CIRCUIT_BREAKER_HALF_OPEN_CALLS", "2")
+)
+LLM_RETRY_BACKOFF_MAX_SECONDS = float(
+    os.getenv("LLM_RETRY_BACKOFF_MAX_SECONDS", "5.0")
+)
+LLM_RETRY_JITTER = os.getenv("LLM_RETRY_JITTER", "full").strip().lower()
+if LLM_RETRY_JITTER not in {"full", "equal"}:
+    raise ValueError(
+        f"Unsupported LLM_RETRY_JITTER={LLM_RETRY_JITTER!r}; expected 'full' or 'equal'"
+    )
+if LLM_CIRCUIT_BREAKER_WINDOW_SIZE < 1:
+    raise ValueError("LLM_CIRCUIT_BREAKER_WINDOW_SIZE must be >= 1")
+if LLM_CIRCUIT_BREAKER_MINIMUM_CALLS < 1:
+    raise ValueError("LLM_CIRCUIT_BREAKER_MINIMUM_CALLS must be >= 1")
+if LLM_CIRCUIT_BREAKER_MINIMUM_CALLS > LLM_CIRCUIT_BREAKER_WINDOW_SIZE:
+    raise ValueError("LLM_CIRCUIT_BREAKER_MINIMUM_CALLS must be <= window size")
+if LLM_CIRCUIT_BREAKER_HALF_OPEN_CALLS < 1:
+    raise ValueError("LLM_CIRCUIT_BREAKER_HALF_OPEN_CALLS must be >= 1")
+for _name, _value in (
+    ("LLM_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD", LLM_CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD),
+    ("LLM_CIRCUIT_BREAKER_SLOW_RATE_THRESHOLD", LLM_CIRCUIT_BREAKER_SLOW_RATE_THRESHOLD),
+):
+    if not 0.0 <= _value <= 1.0:
+        raise ValueError(f"{_name} must be between 0.0 and 1.0")
+if LLM_CIRCUIT_BREAKER_SLOW_CALL_SECONDS <= 0:
+    raise ValueError("LLM_CIRCUIT_BREAKER_SLOW_CALL_SECONDS must be > 0")
+if LLM_CIRCUIT_BREAKER_OPEN_SECONDS <= 0:
+    raise ValueError("LLM_CIRCUIT_BREAKER_OPEN_SECONDS must be > 0")
+if LLM_RETRY_BACKOFF_MAX_SECONDS <= 0:
+    raise ValueError("LLM_RETRY_BACKOFF_MAX_SECONDS must be > 0")
 # 规划器读取的历史消息条数（用户+助手各算一条）。
 # 与 MAX_THREAD_MESSAGES / 会话记忆上限对齐：20 条 = 10 轮，
 # 保证“线程里还留着的上下文，规划器都看得到”。
