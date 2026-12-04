@@ -74,6 +74,7 @@ from core.slot_schemas import (
 from core.stream_guard import QUESTION_DROP, QUESTION_DROP_LIKE, guard_stream, question_limiter
 from core.uncertainty import active_danger_term, assess, echo_slots
 from core.semantic_verifier import verify_weak_slots
+from core.trace import submit_with_context
 from tools.assistant_tools import ASSISTANT_TOOLS
 from tools.hazard_create_queue import new_request_id
 from tools.hazard_submit import build_task_draft
@@ -1705,7 +1706,9 @@ def _collect_retrieval_scores(state, cancellation=None) -> dict:
         return {category: {field: score}} if score is not None else {}
     with ThreadPoolExecutor(max_workers=min(4, len(pending))) as pool:
         futures = {
-            pool.submit(_probe_top1_score, keyword, table, cancellation): (category, field)
+            submit_with_context(
+                pool, _probe_top1_score, keyword, table, cancellation
+            ): (category, field)
             for category, field, keyword, table in pending
         }
         for future in as_completed(futures):
@@ -2541,15 +2544,21 @@ def _skill_report_rules(state: AssistantState) -> str:
     return "\n\n".join(parts)
 
 
+def _submit_task_draft(state: AssistantState, config=None):
+    """在线程池中构建任务草稿，同时保留当前会话 TraceId。"""
+    draft_state = dict(state)
+    draft_state["messages"] = list(state.get("messages", []))
+    return submit_with_context(
+        _TASK_DRAFT_EXECUTOR, build_task_draft, draft_state, _cancel_token(config)
+    )
+
+
 def report(state: AssistantState, config=None) -> dict:
     messages = list(state.get("messages", []))
     ask_create = can_offer_task_creation(state)
     draft_future = None
     if ask_create:
-        draft_state = dict(state)
-        draft_state["messages"] = list(messages)
-        draft_future = _TASK_DRAFT_EXECUTOR.submit(
-            build_task_draft, draft_state, _cancel_token(config))
+        draft_future = _submit_task_draft(state, config)
     preliminary = _is_preliminary(state)
     skill_report_rules = _skill_report_rules(state)
     ctx = ("\n\n".join(_issue_blocks(state))

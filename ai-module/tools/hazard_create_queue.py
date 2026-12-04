@@ -24,6 +24,12 @@ from datetime import datetime, timedelta
 
 import pymysql
 
+from core.trace import (
+    TRACE_ID_HEADER,
+    current_or_generated_trace_id,
+    sanitize_trace_id,
+    trace_context,
+)
 from db_config import DB_CONFIG
 from tools import db_pool
 from config import (
@@ -110,12 +116,13 @@ def backoff_seconds(retry_count: int) -> int:
     return int(min(30 * (1 << exponent), 3600))
 
 
-def build_message(request_id: str, user_id, session_id, payload: dict) -> dict:
+def build_message(request_id: str, user_id, session_id, payload: dict, *, trace_id=None) -> dict:
     """组装投递到 MQ 的消息体（也落进 outbox.payload）。"""
     message = {
         "requestId": request_id,
         "userId": user_id,
         "sessionId": session_id,
+        "traceId": sanitize_trace_id(trace_id) if trace_id else current_or_generated_trace_id(),
         "createdAt": datetime.now().isoformat(timespec="seconds"),
     }
     for key, value in (payload or {}).items():
@@ -159,7 +166,10 @@ def enqueue_hazard_create(user_id, session_id, payload: dict, *, request_id=None
     request_id = str(request_id or "").strip() or new_request_id()
     if len(request_id) > 64:
         return {"ok": False, "message": "request id too long"}
-    message = build_message(request_id, user_id, session_id or "", payload)
+    message = build_message(
+        request_id, user_id, session_id or "", payload,
+        trace_id=current_or_generated_trace_id(),
+    )
     message_json = json.dumps(message, ensure_ascii=False)
 
     conn = (connect or _connect)()
@@ -237,7 +247,7 @@ def get_request_status(request_id: str, *, user_id=None, connect=None):
 class Publisher:
     """投递接口；测试可注入假实现。"""
 
-    def publish(self, routing_key: str, body: str) -> None:  # pragma: no cover - 接口
+    def publish(self, routing_key: str, body: str, trace_id: str | None = None) -> None:  # pragma: no cover - 接口
         raise NotImplementedError
 
     def process_data_events(self) -> None:
@@ -306,7 +316,7 @@ class RabbitPublisher(Publisher):
         )
         channel.queue_bind(HAZARD_RESULT_QUEUE, RABBITMQ_EXCHANGE, HAZARD_RESULT_ROUTING_KEY)
 
-    def publish(self, routing_key: str, body: str) -> None:
+    def publish(self, routing_key: str, body: str, trace_id: str | None = None) -> None:
         import pika
 
         with self._lock:
@@ -318,7 +328,10 @@ class RabbitPublisher(Publisher):
                     body=body.encode("utf-8"),
                     # mandatory：路由不到队列时抛 UnroutableError（配合 confirm 才有效）
                     mandatory=True,
-                    properties=pika.BasicProperties(delivery_mode=2),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,
+                        headers={TRACE_ID_HEADER: sanitize_trace_id(trace_id)} if trace_id else None,
+                    ),
                 )
             except Exception:
                 # 连接可能已坏：丢掉，下次重建
@@ -333,6 +346,32 @@ class RabbitPublisher(Publisher):
             pass
         self._conn = None
         self._channel = None
+
+
+def _trace_id_from_payload(body: str | bytes | dict | None, fallback: str | None = None) -> str:
+    """从已持久化消息/回执中恢复 TraceId；损坏 body 不得阻断业务。"""
+    payload = body
+    if isinstance(body, (str, bytes)):
+        try:
+            payload = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+            payload = None
+    candidate = None
+    if isinstance(payload, dict):
+        candidate = payload.get("traceId")
+    return sanitize_trace_id(str(candidate or fallback or "") or None)
+
+
+def _header_text(headers, name: str) -> str | None:
+    if not headers:
+        return None
+    value = headers.get(name)
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    return str(value) if value is not None else None
 
 
 class RelayWorker:
@@ -374,13 +413,18 @@ class RelayWorker:
             for row_id, request_id, payload, retry_count in rows:
                 if row_id not in claimed_ids:
                     continue
+                trace_id = _trace_id_from_payload(payload, request_id)
                 try:
-                    self.publisher.publish(HAZARD_CREATE_ROUTING_KEY, payload)
+                    with trace_context(trace_id):
+                        self.publisher.publish(
+                            HAZARD_CREATE_ROUTING_KEY, payload, trace_id,
+                        )
                 except Exception as exc:  # noqa: BLE001
                     self._mark_retry(conn, row_id, request_id, retry_count, exc)
-                    self.logger.warning(
-                        "outbox publish failed id=%s request=%s retry=%s err=%s",
-                        row_id, request_id, retry_count, exc)
+                    with trace_context(trace_id):
+                        self.logger.warning(
+                            "outbox publish failed id=%s request=%s retry=%s err=%s",
+                            row_id, request_id, retry_count, exc)
                     continue
                 successes.append((row_id, request_id))
             if successes:
@@ -536,6 +580,26 @@ class ResultConsumer:
         self.connect = connect
         self.logger = logger or LOGGER
 
+    def handle_message(self, body: bytes | str, trace_id: str | None = None) -> dict:
+        """解析回执并在 MQ Header TraceId 上下文中更新 request。"""
+        effective_trace = trace_id
+        try:
+            payload = json.loads(body.decode("utf-8") if isinstance(body, bytes) else body)
+            if isinstance(payload, dict):
+                effective_trace = trace_id or payload.get("traceId") or payload.get("requestId")
+            with trace_context(effective_trace):
+                if not isinstance(payload, dict):
+                    raise ValueError("hazard result payload must be an object")
+                apply_result(payload, connect=self.connect)
+                return payload
+        except Exception:
+            if effective_trace:
+                with trace_context(effective_trace):
+                    self.logger.exception("hazard result handling failed; drop to DLQ")
+            else:
+                self.logger.exception("hazard result handling failed; drop to DLQ")
+            raise
+
     def run_forever(self, stop_event=None) -> None:
         import pika  # 延迟导入
 
@@ -555,11 +619,12 @@ class ResultConsumer:
 
                 def _on_message(ch, method, properties, body):
                     try:
-                        payload = json.loads(body.decode("utf-8"))
-                        apply_result(payload, connect=self.connect)
+                        trace_id = _header_text(
+                            getattr(properties, "headers", None), TRACE_ID_HEADER
+                        )
+                        self.handle_message(body, trace_id)
                         ch.basic_ack(method.delivery_tag)
                     except Exception:  # noqa: BLE001
-                        self.logger.exception("hazard result handling failed; drop to DLQ")
                         ch.basic_nack(method.delivery_tag, requeue=False)
 
                 channel.basic_consume(

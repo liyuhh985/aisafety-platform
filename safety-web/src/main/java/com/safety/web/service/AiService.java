@@ -2,12 +2,19 @@ package com.safety.web.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.safety.web.config.TraceContext;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.RequestCallback;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.client.HttpClientErrorException;
@@ -50,21 +57,48 @@ public class AiService {
     @Value("${ai.internal-token:}")
     private String internalToken;
     private final ExecutorService streamExecutor;
+    private final MeterRegistry meterRegistry;
 
     public AiService() {
-        this(createRestTemplate(), DEFAULT_AI_BASE, "", createStreamExecutor());
+        this(createRestTemplate(), DEFAULT_AI_BASE, "", createStreamExecutor(), new SimpleMeterRegistry());
+    }
+
+    @Autowired
+    public AiService(
+            @Value("${ai.base-url:" + DEFAULT_AI_BASE + "}") String aiBase,
+            @Value("${ai.internal-token:}") String internalToken,
+            MeterRegistry meterRegistry) {
+        this(createRestTemplate(), aiBase, internalToken, createStreamExecutor(), meterRegistry);
     }
 
     AiService(RestTemplate rest, String aiBase, String internalToken) {
-        this(rest, aiBase, internalToken, createStreamExecutor());
+        this(rest, aiBase, internalToken, createStreamExecutor(), new SimpleMeterRegistry());
     }
 
     AiService(RestTemplate rest, String aiBase, String internalToken,
               ExecutorService streamExecutor) {
+        this(rest, aiBase, internalToken, streamExecutor, new SimpleMeterRegistry());
+    }
+
+    AiService(RestTemplate rest, String aiBase, String internalToken,
+              ExecutorService streamExecutor, MeterRegistry meterRegistry) {
         this.rest = rest;
         this.aiBase = aiBase;
         this.internalToken = internalToken;
         this.streamExecutor = streamExecutor;
+        this.meterRegistry = meterRegistry != null ? meterRegistry : new SimpleMeterRegistry();
+        registerExecutorGauges();
+    }
+
+    private void registerExecutorGauges() {
+        if (streamExecutor instanceof ThreadPoolExecutor pool) {
+            Gauge.builder("ai_stream_executor_active_threads", pool, ThreadPoolExecutor::getActiveCount)
+                    .description("AI 流式线程池当前活跃线程数")
+                    .register(meterRegistry);
+            Gauge.builder("ai_stream_executor_queue_size", pool, p -> p.getQueue().size())
+                    .description("AI 流式线程池当前阻塞队列长度")
+                    .register(meterRegistry);
+        }
     }
 
     private static ThreadPoolExecutor createStreamExecutor() {
@@ -77,10 +111,13 @@ public class AiService {
                 new ThreadPoolExecutor.AbortPolicy());
     }
 
-    private Future<?> submitStreamTask(Runnable task) {
+    private Future<?> submitStreamTask(
+            String endpoint, Runnable task, StreamObservation observation) {
         try {
-            return streamExecutor.submit(task);
+            return streamExecutor.submit(TraceContext.wrapWithMdc(task));
         } catch (RejectedExecutionException e) {
+            observation.finish("rejected");
+            log.warn("stream executor saturated endpoint={}", endpoint);
             throw new AiStreamBusyException(e);
         }
     }
@@ -98,6 +135,7 @@ public class AiService {
             headers.setContentType(contentType);
         }
         headers.set(INTERNAL_TOKEN_HEADER, requireInternalToken());
+        TraceContext.applyTraceHeader(headers);
         return headers;
     }
 
@@ -105,7 +143,9 @@ public class AiService {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(10_000);
         factory.setReadTimeout(180_000);
-        return new RestTemplate(factory);
+        RestTemplate template = new RestTemplate(factory);
+        template.getInterceptors().add(TraceContext.restTemplateInterceptor());
+        return template;
     }
 
     @PreDestroy
@@ -157,54 +197,78 @@ public class AiService {
         }
 
         final MultiValueMap<String, Object> finalBody = body;
-        StreamCancellation cancellation = new StreamCancellation();
+        StreamObservation observation = new StreamObservation("analyze_stream");
+        StreamCancellation cancellation = new StreamCancellation(observation);
         emitter.onCompletion(cancellation::cancel);
         emitter.onTimeout(cancellation::cancel);
         emitter.onError(error -> cancellation.cancel());
 
-        Future<?> future = submitStreamTask(() -> {
-            try {
-                rest.execute(
-                        aiBase + "/analyze/stream",
-                        HttpMethod.POST,
-                        req -> {
-                            req.getHeaders().setContentType(MediaType.MULTIPART_FORM_DATA);
-                            req.getHeaders().set(INTERNAL_TOKEN_HEADER, requestToken);
-                            new org.springframework.http.converter.FormHttpMessageConverter()
-                                    .write(finalBody, MediaType.MULTIPART_FORM_DATA, req);
-                        },
-                        resp -> {
-                            cancellation.setUpstreamCloser(resp::close);
-                            try (var reader = new java.io.BufferedReader(
-                                    new java.io.InputStreamReader(resp.getBody()))) {
-                                String line;
-                                while ((line = reader.readLine()) != null) {
-                                    if (cancellation.isCancelled()) {
-                                        return null;
-                                    }
-                                    if (line.startsWith("data: ")) {
-                                        emitter.send(SseEmitter.event().data(line.substring(6)));
-                                    }
-                                }
-                            }
-                            cancellation.clearUpstreamCloser();
-                            if (!cancellation.isCancelled()) {
-                                cancellation.finish();
-                                emitter.complete();
-                            }
-                            return null;
-                        }
-                );
-            } catch (Exception e) {
-                if (!cancellation.isCancelled()) {
-                    cancellation.finish();
-                    try { emitter.completeWithError(e); } catch (Exception ignored) {}
-                }
-            }
-        });
+        Future<?> future = submitStreamTask("analyze_stream", () -> executeSseStream(
+                "analyze_stream",
+                "/analyze/stream",
+                emitter,
+                cancellation,
+                observation,
+                req -> {
+                    req.getHeaders().setContentType(MediaType.MULTIPART_FORM_DATA);
+                    req.getHeaders().set(INTERNAL_TOKEN_HEADER, requestToken);
+                    TraceContext.applyTraceHeader(req.getHeaders());
+                    new org.springframework.http.converter.FormHttpMessageConverter()
+                            .write(finalBody, MediaType.MULTIPART_FORM_DATA, req);
+                }), observation);
         cancellation.setFuture(future);
 
         return emitter;
+    }
+
+    private void executeSseStream(
+            String endpoint,
+            String path,
+            SseEmitter emitter,
+            StreamCancellation cancellation,
+            StreamObservation observation,
+            RequestCallback reqCallback) {
+        String outcome = "error";
+        try {
+            rest.execute(
+                    aiBase + path,
+                    HttpMethod.POST,
+                    reqCallback,
+                    resp -> {
+                        cancellation.setUpstreamCloser(resp::close);
+                        try (var reader = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(resp.getBody()))) {
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                if (cancellation.isCancelled()) {
+                                    return null;
+                                }
+                                if (line.startsWith("data: ")) {
+                                    emitter.send(SseEmitter.event().data(line.substring(6)));
+                                }
+                            }
+                        }
+                        cancellation.clearUpstreamCloser();
+                        if (!cancellation.isCancelled()) {
+                            cancellation.finish();
+                            emitter.complete();
+                        }
+                        return null;
+                    }
+            );
+            outcome = cancellation.isCancelled() ? "cancelled" : "success";
+        } catch (Exception e) {
+            if (cancellation.isCancelled()) {
+                outcome = "cancelled";
+            } else {
+                outcome = "error";
+                log.warn("SSE stream failed endpoint={} error={}", endpoint, e.getMessage());
+                cancellation.finish();
+                try { emitter.completeWithError(e); } catch (Exception ignored) {}
+            }
+        } finally {
+            observation.finish(outcome);
+        }
     }
 
     /**
@@ -234,53 +298,27 @@ public class AiService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("failed to encode AI assistant request", e);
         }
-        StreamCancellation cancellation = new StreamCancellation();
+        StreamObservation observation = new StreamObservation("assistant_stream");
+        StreamCancellation cancellation = new StreamCancellation(observation);
         emitter.onCompletion(cancellation::cancel);
         emitter.onTimeout(cancellation::cancel);
         emitter.onError(error -> cancellation.cancel());
 
-        Future<?> future = submitStreamTask(() -> {
-            try {
-                rest.execute(
-                        aiBase + "/assistant/stream",
-                        HttpMethod.POST,
-                        req -> {
-                            req.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-                            req.getHeaders().set(INTERNAL_TOKEN_HEADER, requestToken);
-                            req.getHeaders().setAccept(java.util.Collections.singletonList(MediaType.TEXT_EVENT_STREAM));
+        Future<?> future = submitStreamTask("assistant_stream", () -> executeSseStream(
+                "assistant_stream",
+                "/assistant/stream",
+                emitter,
+                cancellation,
+                observation,
+                req -> {
+                    req.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+                    req.getHeaders().set(INTERNAL_TOKEN_HEADER, requestToken);
+                    TraceContext.applyTraceHeader(req.getHeaders());
+                    req.getHeaders().setAccept(java.util.Collections.singletonList(MediaType.TEXT_EVENT_STREAM));
 
-                            var bytes = finalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                            req.getBody().write(bytes);
-                        },
-                        resp -> {
-                            cancellation.setUpstreamCloser(resp::close);
-                            try (var reader = new java.io.BufferedReader(
-                                    new java.io.InputStreamReader(resp.getBody()))) {
-                                String line;
-                                while ((line = reader.readLine()) != null) {
-                                    if (cancellation.isCancelled()) {
-                                        return null;
-                                    }
-                                    if (line.startsWith("data: ")) {
-                                        emitter.send(SseEmitter.event().data(line.substring(6)));
-                                    }
-                                }
-                            }
-                            cancellation.clearUpstreamCloser();
-                            if (!cancellation.isCancelled()) {
-                                cancellation.finish();
-                                emitter.complete();
-                            }
-                            return null;
-                        }
-                );
-            } catch (Exception e) {
-                if (!cancellation.isCancelled()) {
-                    cancellation.finish();
-                    try { emitter.completeWithError(e); } catch (Exception ignored) {}
-                }
-            }
-        });
+                    var bytes = finalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    req.getBody().write(bytes);
+                }), observation);
         cancellation.setFuture(future);
 
         return emitter;
@@ -325,51 +363,25 @@ public class AiService {
         });
 
         final MultiValueMap<String, Object> finalBody = body;
-        StreamCancellation cancellation = new StreamCancellation();
+        StreamObservation observation = new StreamObservation("assistant_stream_multipart");
+        StreamCancellation cancellation = new StreamCancellation(observation);
         emitter.onCompletion(cancellation::cancel);
         emitter.onTimeout(cancellation::cancel);
         emitter.onError(error -> cancellation.cancel());
 
-        Future<?> future = submitStreamTask(() -> {
-            try {
-                rest.execute(
-                        aiBase + "/assistant/stream",
-                        HttpMethod.POST,
-                        req -> {
-                            req.getHeaders().setContentType(MediaType.MULTIPART_FORM_DATA);
-                            req.getHeaders().set(INTERNAL_TOKEN_HEADER, requestToken);
-                            new org.springframework.http.converter.FormHttpMessageConverter()
-                                    .write(finalBody, MediaType.MULTIPART_FORM_DATA, req);
-                        },
-                        resp -> {
-                            cancellation.setUpstreamCloser(resp::close);
-                            try (var reader = new java.io.BufferedReader(
-                                    new java.io.InputStreamReader(resp.getBody()))) {
-                                String line;
-                                while ((line = reader.readLine()) != null) {
-                                    if (cancellation.isCancelled()) {
-                                        return null;
-                                    }
-                                    if (line.startsWith("data: ")) {
-                                        emitter.send(SseEmitter.event().data(line.substring(6)));
-                                    }
-                                }
-                            }
-                            cancellation.clearUpstreamCloser();
-                            if (!cancellation.isCancelled()) {
-                                cancellation.finish();
-                                emitter.complete();
-                            }
-                            return null;
-                        }
-                );
-            } catch (Exception e) {
-                if (!cancellation.isCancelled()) {
-                    cancellation.finish();
-                    try { emitter.completeWithError(e); } catch (Exception ignored) {}
-                }
-            }
-        });
+        Future<?> future = submitStreamTask("assistant_stream_multipart", () -> executeSseStream(
+                "assistant_stream_multipart",
+                "/assistant/stream",
+                emitter,
+                cancellation,
+                observation,
+                req -> {
+                    req.getHeaders().setContentType(MediaType.MULTIPART_FORM_DATA);
+                    req.getHeaders().set(INTERNAL_TOKEN_HEADER, requestToken);
+                    TraceContext.applyTraceHeader(req.getHeaders());
+                    new org.springframework.http.converter.FormHttpMessageConverter()
+                            .write(finalBody, MediaType.MULTIPART_FORM_DATA, req);
+                }), observation);
         cancellation.setFuture(future);
 
         return emitter;
@@ -424,16 +436,45 @@ public class AiService {
                 new HttpEntity<Void>(null, headers), Map.class);
     }
 
+    private final class StreamObservation {
+        private final String endpoint;
+        private final Timer.Sample sample;
+        private final AtomicBoolean finished = new AtomicBoolean();
+
+        private StreamObservation(String endpoint) {
+            this.endpoint = endpoint;
+            this.sample = Timer.start(meterRegistry);
+        }
+
+        void finish(String outcome) {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
+            meterRegistry.counter("ai_stream_requests_total",
+                    "endpoint", endpoint, "outcome", outcome).increment();
+            sample.stop(Timer.builder("ai.stream.duration")
+                    .tag("endpoint", endpoint)
+                    .tag("outcome", outcome)
+                    .register(meterRegistry));
+        }
+    }
+
     private static final class StreamCancellation {
         private final AtomicBoolean cancelled = new AtomicBoolean();
         private final AtomicBoolean finished = new AtomicBoolean();
         private final AtomicReference<Future<?>> future = new AtomicReference<>();
         private final AtomicReference<Runnable> upstreamCloser = new AtomicReference<>();
+        private final StreamObservation observation;
+
+        private StreamCancellation(StreamObservation observation) {
+            this.observation = observation;
+        }
 
         void cancel() {
             if (!cancelled.compareAndSet(false, true) || finished.get()) {
                 return;
             }
+            observation.finish("cancelled");
             Runnable closer = upstreamCloser.getAndSet(null);
             if (closer != null) {
                 try {

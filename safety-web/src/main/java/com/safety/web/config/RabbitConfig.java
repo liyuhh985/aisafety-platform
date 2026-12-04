@@ -89,17 +89,30 @@ public class RabbitConfig {
             HazardCreateResultPublisher publisher, ObjectMapper objectMapper) {
         return (message, cause) -> {
             String requestId = null;
+            String bodyTrace = null;
             try {
-                requestId = objectMapper.readTree(message.getBody()).path("requestId").asText(null);
+                com.fasterxml.jackson.databind.JsonNode body =
+                        objectMapper.readTree(message.getBody());
+                requestId = body.path("requestId").asText(null);
+                bodyTrace = body.path("traceId").asText(null);
             } catch (Exception ignored) {
-                // body 不是合法 JSON，requestId 取不到 → 只丢 DLQ
+                // body 不是合法 JSON：仍可依赖 Header 或 requestId 回执；都缺失时生成临时 TraceId。
             }
-            try {
-                publisher.failed(requestId, cause == null ? "unknown" : cause.getMessage());
-            } catch (RuntimeException publishError) {
-                // 回执失败不能阻止原消息进 DLQ；request 由超时对账兜底。
-                log.error("[ALERT] hazard create failed-result publish failed request_id={}", requestId, publishError);
-            }
+            String headerTrace = java.util.Objects.toString(
+                    message.getMessageProperties().getHeaders().get(TraceContext.TRACE_ID_HEADER), "");
+            String effectiveTrace = !headerTrace.isBlank()
+                    ? headerTrace
+                    : (!java.util.Objects.toString(bodyTrace, "").isBlank() ? bodyTrace : requestId);
+            String failedRequestId = requestId;
+            TraceContext.runWithTrace(effectiveTrace, () -> {
+                try {
+                    publisher.failed(failedRequestId, cause == null ? "unknown" : cause.getMessage());
+                } catch (RuntimeException publishError) {
+                    // 回执失败不能阻止原消息进 DLQ；request 由超时对账兜底。
+                    log.error("[ALERT] hazard create failed-result publish failed request_id={}",
+                            failedRequestId, publishError);
+                }
+            });
             throw new AmqpRejectAndDontRequeueException("hazard create exhausted retries", cause);
         };
     }
