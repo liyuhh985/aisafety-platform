@@ -1,0 +1,44 @@
+worktree E:/java/newProject
+HEAD a0cffa1f4a811a2b4f95cee06f36ac83534a4b04
+branch refs/heads/codex/provider-resilience
+
+worktree C:/Users/21556/AppData/Local/Temp/aisafety-main-merge-20261124T224212
+HEAD 7d98f67f48f388bd123a430586b537be8ec43c4e
+detached
+
+worktree E:/java/newProject-rag-rerank
+HEAD 1b829d16ba08eb829fba309897693854da380a03
+branch refs/heads/codex/rag-rerank-experiment
+
+worktree E:/java/newProject-rerank-integration
+HEAD e8c480c76e081011419771f87657a4fdff4012d1
+branch refs/heads/codex/rerank-production-integration
+
+worktree E:/java/newProject-taxonomy-main-integration
+HEAD a22f568384917a19e8f5c4c6380a47119fe463ea
+branch refs/heads/codex/address-flow-plan
+
+worktree E:/java/newProject-worktrees/bm25-main-merge-record
+HEAD ea93cf3b9cf5e398e96878909ee60a3ff3bffcb5
+branch refs/heads/codex/bm25-main-merge-record
+
+worktree E:/java/newProject-worktrees/bm25-mainline-integration
+HEAD 6e2e145550fa2e8e0813fd89752b6d1947d5e482
+branch refs/heads/codex/bm25-mainline-integration
+
+worktree E:/java/newProject-worktrees/docs-workflow-sync
+HEAD 1cd3f4aab74da190fe84ca7ea92b6cd5d453a056
+branch refs/heads/main
+
+worktree E:/java/newProject-worktrees/hazard-create-ai-idempotency
+HEAD 08d6636d6bf505fb4563c19e5fefef0132f16baf
+branch refs/heads/codex/hazard-create-ai-idempotency
+
+worktree E:/java/newProject-worktrees/hazard-lock-tx-boundary
+HEAD 2f9bfb41216baa428fc9e01fe3e18b98a3f24589
+branch refs/heads/codex/hazard-lock-transaction-boundary
+
+worktree E:/java/newProject-worktrees/repo-optimization-plan
+HEAD 2131d786a7933619bf206235f37536f661e10bed
+branch refs/heads/codex/chore-repo-cleanup
+
