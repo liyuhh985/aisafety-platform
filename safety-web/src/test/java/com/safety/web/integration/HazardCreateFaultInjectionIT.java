@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -52,6 +54,9 @@ class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
     private RabbitAdmin rabbitAdmin;
 
     @Autowired
+    private RabbitListenerEndpointRegistry listenerRegistry;
+
+    @Autowired
     private HazardMapper hazardMapper;
 
     @Autowired
@@ -66,6 +71,9 @@ class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
     @Value("${hazard.create.exchange}")
     private String exchange;
 
+    @Value("${hazard.create.queue}")
+    private String queue;
+
     @Value("${hazard.create.routing-key}")
     private String routingKey;
 
@@ -77,8 +85,35 @@ class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
 
     @BeforeEach
     void purgeQueues() {
+        awaitCreateConsumerReady();
+        rabbitAdmin.purgeQueue(queue, false);
         rabbitAdmin.purgeQueue(dlq, false);
         rabbitAdmin.purgeQueue(resultQueue, false);
+    }
+
+    private void awaitCreateConsumerReady() {
+        long deadline = System.currentTimeMillis() + 15_000L;
+        RuntimeException lastFailure = null;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                boolean listenersRunning = listenerRegistry.getListenerContainers().stream()
+                        .allMatch(MessageListenerContainer::isRunning);
+                int consumers = rabbitAdmin.getQueueInfo(queue).getConsumerCount();
+                if (listenersRunning && consumers > 0) {
+                    return;
+                }
+            } catch (RuntimeException e) {
+                lastFailure = e;
+            }
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while waiting for hazard consumer", e);
+            }
+        }
+        throw new IllegalStateException(
+                "hazard create listener was not ready within 15000ms", lastFailure);
     }
 
     @Test
