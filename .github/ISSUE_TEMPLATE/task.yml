@@ -1,0 +1,39 @@
+name: Task
+description: 计划内功能、修复、重构或文档任务
+title: "[Task] "
+labels: ["task"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 要解决什么问题，完成后应达到什么状态
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 每行一条可验证结果
+    validations:
+      required: true
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: 本次不做什么
+    validations:
+      required: true
+  - type: input
+    id: base
+    attributes:
+      label: 分支与基线
+      description: 写明 origin/main commit 和任务分支
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 验证方式
+      description: 写明命令、预期结果和证据路径
+    validations:
+      required: true
