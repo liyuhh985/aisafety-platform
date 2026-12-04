@@ -107,7 +107,7 @@ Actuator/Prometheus 暴露：
 - Java：47 个测试源文件，覆盖认证、安全、限流、工单状态、文件、MQ、向量同步、清理 worker。
 - Python：85 个测试文件，覆盖图状态、槽位、Skill、检索、语义复核、取消、评测冻结。
 - 已有单元/集成/契约/压测证据。
-- 当前没有 CI；测试主要本地手动运行。
+- 已接入 GitHub Actions CI；Java 使用 Surefire 单测 + Failsafe/Testcontainers IT，Python 使用离线确定性回归。
 - 部分测试是历史大文件，后续需要按现行文档和模块重新分组。
 
 ## 9. 还需要补的观测能力
@@ -122,8 +122,8 @@ Actuator/Prometheus 暴露：
 
 ## 10. 工程缺口
 
-- 无 CI。
-- 无 Testcontainers 级 MySQL/Redis/RabbitMQ 集成测试。
+- CI 已落地，但仍需扩展 resource_cleanup F4 与真实业务链路观测。
+- Testcontainers 已覆盖真实 MySQL/RabbitMQ/Redis 的 F1~F3 与 vector F4；resource_cleanup F4 尚未覆盖。
 - 无 OpenTelemetry 跨语言 trace。
 - 无多实例 Agent/worker 一致性验证。
 - 无人工 gold 评估闭环。
