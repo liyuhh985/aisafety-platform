@@ -1,6 +1,9 @@
 # 隐患生命周期（当前真相）
 
-> 状态：current
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
+> 状态：historical
 > 最后核对：2026-10-28
 > 事实来源：`safety-pojo/.../entity/Hazard.java`、`HazardAction.java`、`User.java`、`safety-service/.../impl/HazardServiceImpl.java`、`HazardMapper.java`、`safety-web/.../HazardController.java`。
 > 命名以代码为准：状态 1 是 **「已接单」**（不是「已派单」）；状态 3 的文案取决于 `reviewed`。

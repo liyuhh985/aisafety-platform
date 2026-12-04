@@ -14,9 +14,11 @@ OpenAI-compatible API 格式，支持多供应商切换。
 import base64
 import hashlib
 import json
+import logging
 import os
+import time
 from io import BytesIO
-from typing import Optional
+from typing import Callable, Optional, Sequence
 
 import requests
 from PIL import Image
@@ -26,8 +28,24 @@ from config import (
     VISION_PROVIDER,
     VISION_CACHE, VISION_CACHE_DIR,
     VISION_MODEL,
+    VISION_FALLBACK_PROVIDERS,
+    VISION_RETRY_PER_PROVIDER,
+    VISION_RETRY_BACKOFF_SECONDS,
+    LLM_RETRY_BACKOFF_MAX_SECONDS,
+    LLM_RETRY_JITTER,
     OPENDESIGN_BASE_URL, OPENDESIGN_API_KEY, OPENDESIGN_VISION_MODEL,
     MIMO_BASE_URL, MIMO_API_KEY, MIMO_VISION_MODEL,
+)
+from core.provider_resilience import (
+    CircuitBreakerRegistry,
+    CircuitPermit,
+    EndpointKey,
+    ErrorKind,
+    calculate_backoff,
+    classify_exception,
+    get_circuit_breaker_registry,
+    retry_after_seconds,
+    structured_log,
 )
 
 # 供应商注册表
@@ -84,50 +102,82 @@ def cache_stats() -> tuple:
 
 
 class VisionClient:
-    """视觉模型客户端，支持图片识别 + 结构化 JSON 输出。"""
+    """视觉模型客户端，支持图片识别、结构化 JSON 和多供应商 Failover。"""
 
-    def __init__(self, provider: str = None):
+    def __init__(
+        self,
+        provider: str = None,
+        fallback_providers: Sequence[str] | str | None = None,
+        *,
+        circuit_registry: CircuitBreakerRegistry | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ):
         name = (provider or VISION_PROVIDER or "deepseek").strip().lower()
+        primary = self._provider_spec(name, strict=True)
+        self.provider = name
+        self.base_url = primary["base_url"]
+        self.api_key = primary["api_key"]
+        self.model = primary["model"]
+        self.max_tokens = primary.get("max_tokens")
+
+        if fallback_providers is None:
+            fallback_names = list(VISION_FALLBACK_PROVIDERS)
+        elif isinstance(fallback_providers, str):
+            fallback_names = [part.strip() for part in fallback_providers.split(",") if part.strip()]
+        else:
+            fallback_names = [str(part).strip() for part in fallback_providers if str(part).strip()]
+        self.providers = self._build_provider_chain(name, fallback_names)
+        self.fallback_providers = tuple(spec["name"] for spec in self.providers[1:])
+        self._circuit_registry = circuit_registry or get_circuit_breaker_registry()
+        self._clock = clock
+        self._sleep = sleep_fn
+
+    @staticmethod
+    def _provider_spec(name: str, *, strict: bool) -> dict | None:
+        name = (name or "").strip().lower()
         if name not in _PROVIDERS:
             raise ValueError(f"未知的视觉供应商: {name}；可选 {list(_PROVIDERS)}")
         conf = _PROVIDERS[name]
-        self.provider = name
-        self.base_url = (conf["base_url"] or "").rstrip("/")
-        self.api_key = conf["api_key"]
-        self.model = conf["model"]
-        self.max_tokens = conf.get("max_tokens")
-        if not self.api_key:
-            raise ValueError(f"供应商 {name} 缺少 API Key，请检查 .env")
-        if not self.base_url:
-            raise ValueError(f"供应商 {name} 缺少 base_url，请检查 .env")
-
-    def analyze(self, image_path: str, prompt: str, temperature: float = 0.3) -> Optional[str]:
-        """发送图片 + 提示词，返回模型回复文本。失败返回 None。
-
-        开启缓存时，同一 (图片内容, 提示词, 模型) 只真正请求一次。
-        """
-        # ---- 查缓存 ----
-        img_sha = None
-        cf = None
-        if VISION_CACHE:
-            try:
-                img_sha = _file_sha1(image_path)
-                cf = _cache_file(img_sha, prompt, self.model)
-                if os.path.isfile(cf):
-                    try:
-                        cached = json.load(open(cf, encoding="utf-8"))
-                        return cached.get("content")
-                    except Exception:
-                        pass
-            except Exception:
-                cf = None
-
-        image_b64 = self._encode_image(image_path)
-        if image_b64 is None:
+        base_url = (conf.get("base_url") or "").strip().rstrip("/")
+        api_key = (conf.get("api_key") or "").strip()
+        model = (conf.get("model") or "").strip()
+        if not api_key or not base_url or not model:
+            if strict:
+                missing = "API Key" if not api_key else ("base_url" if not base_url else "model")
+                raise ValueError(f"供应商 {name} 缺少 {missing}，请检查 .env")
             return None
+        return {
+            "name": name,
+            "base_url": base_url,
+            "api_key": api_key,
+            "model": model,
+            "max_tokens": conf.get("max_tokens"),
+        }
 
+    def _build_provider_chain(self, primary_name: str, fallback_names: Sequence[str]) -> list[dict]:
+        chain: list[dict] = []
+        seen: set[str] = set()
+        for candidate in [primary_name, *fallback_names]:
+            name = (candidate or "").strip().lower()
+            if not name or name in seen:
+                continue
+            spec = self._provider_spec(name, strict=(name == primary_name))
+            if spec is None:
+                print(f"[WARN] 视觉备用供应商 {name} 缺少凭据，已跳过")
+                continue
+            seen.add(name)
+            chain.append(spec)
+        return chain
+
+    @staticmethod
+    def _endpoint_key(spec: dict) -> EndpointKey:
+        return EndpointKey(spec["base_url"], spec["model"])
+
+    @staticmethod
+    def _build_payload(spec: dict, prompt: str, image_b64: str, temperature: float) -> dict:
         payload = {
-            "model": self.model,
+            "model": spec["model"],
             "messages": [{
                 "role": "user",
                 "content": [
@@ -138,45 +188,234 @@ class VisionClient:
             }],
             "temperature": temperature,
         }
-        if self.max_tokens:
-            payload["max_tokens"] = self.max_tokens
+        if spec.get("max_tokens"):
+            payload["max_tokens"] = spec["max_tokens"]
+        return payload
 
+    @staticmethod
+    def _read_cache(cache_file: str | None) -> str | None:
+        if not cache_file or not os.path.isfile(cache_file):
+            return None
         try:
-            resp = requests.post(
-                f"{self.base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=120,
+            with open(cache_file, encoding="utf-8") as handle:
+                return json.load(handle).get("content")
+        except Exception:
+            return None
+
+    @staticmethod
+    def _write_cache(cache_file: str | None, content: str, model: str, usage) -> None:
+        if not cache_file:
+            return
+        try:
+            with open(cache_file, "w", encoding="utf-8") as handle:
+                json.dump({"content": content, "model": model, "usage": usage},
+                          handle, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def analyze(self, image_path: str, prompt: str, temperature: float = 0.3) -> Optional[str]:
+        """发送图片 + 提示词，按主备供应商链返回模型回复文本。
+
+        瞬时错误先在同一供应商内 Jitter 退避重试；鉴权/余额/瞬时重试耗尽后
+        切下一个供应商。400/422 等业务错误不重试、不放大请求量。
+        所有供应商都失败时抛出最后一个请求异常；缓存命中仍直接返回。
+        """
+        img_sha = None
+        cache_files: dict[str, str | None] = {spec["name"]: None for spec in self.providers}
+        if VISION_CACHE:
+            try:
+                img_sha = _file_sha1(image_path)
+                for spec in self.providers:
+                    cache_file = _cache_file(img_sha, prompt, spec["model"])
+                    cache_files[spec["name"]] = cache_file
+                    cached = self._read_cache(cache_file)
+                    if cached is not None:
+                        return cached
+            except Exception:
+                img_sha = None
+
+        image_b64 = self._encode_image(image_path)
+        if image_b64 is None:
+            return None
+
+        max_attempts = max(1, int(VISION_RETRY_PER_PROVIDER))
+        last_error = None
+        permitted_any = False
+        for index, spec in enumerate(self.providers):
+            endpoint = self._endpoint_key(spec)
+            permit = self._circuit_registry.acquire(endpoint)
+            if permit is None:
+                structured_log(
+                    "provider_failover", level=logging.WARNING,
+                    reason="circuit_open", endpoint=endpoint.base_url, model=endpoint.model,
+                )
+                continue
+            permitted_any = True
+            status, content, error = self._call_provider(
+                permit, spec, image_b64, prompt, temperature,
+                cache_files.get(spec["name"]), max_attempts=max_attempts,
             )
-            resp.raise_for_status()
-            data = resp.json()
-            content = data["choices"][0]["message"]["content"]
+            if status == "success":
+                return content
+            if status == "ignored":
+                return None
+            if error is not None:
+                last_error = error
+            if index + 1 < len(self.providers) and error is not None:
+                next_spec = self.providers[index + 1]
+                structured_log(
+                    "provider_failover", level=logging.WARNING,
+                    reason="provider_unavailable", from_endpoint=endpoint.base_url,
+                    from_model=endpoint.model, to_endpoint=next_spec["base_url"],
+                    to_model=next_spec["model"], error=str(error),
+                )
 
-            # ---- 写缓存 ----
-            if cf:
-                try:
-                    json.dump({"content": content, "model": self.model,
-                               "usage": data.get("usage")},
-                              open(cf, "w", encoding="utf-8"),
-                              ensure_ascii=False)
-                except Exception:
-                    pass
-            return content
-        except requests.HTTPError as e:
-            body = e.response.text[:500] if e.response is not None else ""
-            print(f"[ERROR] API 请求失败: {e}")
-            print(f"[ERROR] 响应体: {body}")
-            # 余额/鉴权错误向上抛，调用方需中止而非吞掉
-            if e.response is not None and e.response.status_code in (401, 402, 403):
-                raise
-            return None
-        except requests.RequestException as e:
-            print(f"[ERROR] API 请求失败: {e}")
-            return None
+        if not permitted_any:
+            forced_permit = self._circuit_registry.forced_probe(
+                [self._endpoint_key(spec) for spec in self.providers]
+            )
+            if forced_permit is not None and forced_permit.key is not None:
+                spec = next(
+                    (item for item in self.providers
+                     if self._endpoint_key(item) == forced_permit.key),
+                    None,
+                )
+                if spec is not None:
+                    status, content, error = self._call_provider(
+                        forced_permit, spec, image_b64, prompt, temperature,
+                        cache_files.get(spec["name"]), max_attempts=1,
+                    )
+                    if status == "success":
+                        return content
+                    if status == "ignored":
+                        return None
+                    if error is not None:
+                        last_error = error
 
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("视觉供应商全部不可用")
+
+    def _call_provider(
+        self,
+        permit: CircuitPermit,
+        spec: dict,
+        image_b64: str,
+        prompt: str,
+        temperature: float,
+        cache_file: str | None,
+        *,
+        max_attempts: int,
+    ) -> tuple[str, str | None, Exception | None]:
+        endpoint = self._endpoint_key(spec)
+        try:
+            payload = self._build_payload(spec, prompt, image_b64, temperature)
+        except BaseException:
+            self._circuit_registry.record_failure(permit, reason="payload_build_error")
+            raise
+        last_error = None
+        current_permit = permit
+        for attempt in range(max_attempts):
+            if current_permit is None:
+                current_permit = self._circuit_registry.acquire(endpoint)
+                if current_permit is None:
+                    return "skipped", None, last_error
+            resp = None
+            started_at = self._clock()
+            permit_resolved = False
+            try:
+                resp = requests.post(
+                    f"{spec['base_url']}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {spec['api_key']}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                    timeout=120,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                content = data["choices"][0]["message"]["content"]
+                self._circuit_registry.record_success(current_permit, self._clock() - started_at)
+                permit_resolved = True
+                self._write_cache(cache_file, content, spec["model"], data.get("usage"))
+                return "success", content, None
+            except (KeyError, IndexError, TypeError, ValueError) as e:
+                last_error = e
+                self._circuit_registry.record_failure(
+                    current_permit, reason="invalid_provider_response",
+                )
+                permit_resolved = True
+                structured_log(
+                    "provider_call_ignored", level=logging.WARNING,
+                    endpoint=endpoint.base_url, model=endpoint.model,
+                    reason="invalid_provider_response", error=str(e),
+                )
+                return "failed", None, e
+            except requests.RequestException as e:
+                last_error = e
+                disposition = classify_exception(e)
+                if isinstance(e, requests.HTTPError) and e.response is not None:
+                    body = getattr(e.response, "text", "")[:500]
+                    print(f"[ERROR] API 请求失败: {e}")
+                    print(f"[ERROR] 响应体: {body}")
+                if disposition == ErrorKind.IGNORED:
+                    self._circuit_registry.record_ignored(current_permit)
+                    permit_resolved = True
+                    structured_log(
+                        "provider_call_ignored", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model,
+                        reason="non_retryable_error", error=str(e),
+                    )
+                    return "ignored", None, e
+                if disposition == ErrorKind.AUTH:
+                    self._circuit_registry.force_open(current_permit, reason="auth_or_balance")
+                    permit_resolved = True
+                    structured_log(
+                        "provider_failover", level=logging.WARNING,
+                        reason="auth_or_balance", endpoint=endpoint.base_url,
+                        model=endpoint.model, error=str(e),
+                    )
+                    return "failed", None, e
+
+                self._circuit_registry.record_failure(current_permit, reason=str(e))
+                permit_resolved = True
+                if attempt + 1 >= max_attempts:
+                    structured_log(
+                        "provider_retry_exhausted", level=logging.WARNING,
+                        endpoint=endpoint.base_url, model=endpoint.model, error=str(e),
+                    )
+                    return "failed", None, e
+                delay = calculate_backoff(
+                    attempt + 1,
+                    base_seconds=VISION_RETRY_BACKOFF_SECONDS,
+                    max_seconds=LLM_RETRY_BACKOFF_MAX_SECONDS,
+                    retry_after=retry_after_seconds(e),
+                    jitter=LLM_RETRY_JITTER,
+                )
+                structured_log(
+                    "provider_retry", level=logging.WARNING,
+                    endpoint=endpoint.base_url, model=endpoint.model,
+                    attempt=attempt + 2, delay_seconds=delay, error=str(e),
+                )
+                if delay > 0:
+                    self._sleep(delay)
+                current_permit = None
+            finally:
+                if resp is not None:
+                    try:
+                        resp.close()
+                    except Exception as cleanup_error:
+                        structured_log(
+                            "provider_cleanup_error", level=logging.WARNING,
+                            endpoint=endpoint.base_url, model=endpoint.model,
+                            stage="close", error=str(cleanup_error),
+                        )
+                if not permit_resolved:
+                    self._circuit_registry.record_failure(
+                        current_permit, reason="unhandled_exception",
+                    )
+        return "failed", None, last_error
     def analyze_json(self, image_path: str, prompt: str,
                      temperature: float = 0.3) -> Optional[dict]:
         """识图并以 JSON 格式返回。自动清理 markdown 代码块包裹。"""

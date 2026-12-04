@@ -5,15 +5,18 @@ import com.safety.pojo.dto.AiHazardDTO;
 import com.safety.pojo.dto.HazardCreateMessage;
 import com.safety.pojo.vo.HazardVO;
 import com.safety.service.service.HazardService;
+import com.safety.web.config.TraceContext;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 
 /**
  * 消费 AI 建单消息，幂等写 tb_hazard，成功后回执。
@@ -66,6 +69,14 @@ public class HazardCreateConsumer {
         dto.setImageUrl(msg.getImageUrl());
         dto.setReport(msg.getReport());
 
+        String previousTrace = MDC.get(TraceContext.TRACE_ID_MDC_KEY);
+        String headerTrace = Objects.toString(
+                message.getMessageProperties().getHeaders().get(TraceContext.TRACE_ID_HEADER), "");
+        String bodyTrace = Objects.toString(msg.getTraceId(), "");
+        String effectiveTrace = !headerTrace.isBlank()
+                ? TraceContext.resolveOrGenerate(headerTrace)
+                : TraceContext.resolveOrGenerate(!bodyTrace.isBlank() ? bodyTrace : msg.getRequestId());
+        MDC.put(TraceContext.TRACE_ID_MDC_KEY, effectiveTrace);
         try {
             // 写库失败 -> 抛 RuntimeException -> 交给重试/DLQ
             HazardVO vo = hazardService.createAi(dto);
@@ -76,6 +87,13 @@ public class HazardCreateConsumer {
         } catch (RuntimeException e) {
             meterRegistry.counter("hazard_create_consume_failure_total").increment();
             throw e;
+        } finally {
+            // 无论消费成功还是抛异常触发重试/进 DLQ，归还监听线程前必须清理 MDC 防串台
+            if (previousTrace != null) {
+                MDC.put(TraceContext.TRACE_ID_MDC_KEY, previousTrace);
+            } else {
+                MDC.remove(TraceContext.TRACE_ID_MDC_KEY);
+            }
         }
     }
 

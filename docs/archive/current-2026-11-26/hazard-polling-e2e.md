@@ -1,5 +1,8 @@
 # 建单状态轮询：单一事实源与测试
 
+> 归档说明：本文件是 2026-11-26 文档重写前快照；不再作为当前实现依据。以 `docs/current/` 和代码为准。
+>
+
 前端轮询节奏由 `aisafety-platform-frontend/src/utils/hazardPoll.js` 的
 `nextHazardPollDelay(elapsedMs)` 唯一决定；`HomeView.vue` 只调用它，不再复制常量。
 

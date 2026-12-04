@@ -9,6 +9,7 @@ import com.safety.pojo.vo.HazardStatsVO;
 import com.safety.pojo.vo.HazardVO;
 import com.safety.service.mapper.HazardActionMapper;
 import com.safety.service.mapper.HazardMapper;
+import com.safety.service.service.support.HazardRequestIdLookup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,12 +54,15 @@ class HazardWithdrawTest {
     private StringRedisTemplate redisTemplate;
     @Mock
     private RedissonClient redissonClient;
+    @Mock
+    private HazardRequestIdLookup requestIdLookup;
 
     private HazardServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new HazardServiceImpl(hazardMapper, hazardActionMapper, redisTemplate, redissonClient);
+        service = new HazardServiceImpl(hazardMapper, hazardActionMapper, null,
+                redisTemplate, redissonClient, null, requestIdLookup);
         service.init();
     }
 

@@ -17,7 +17,7 @@ FINAL_RULES = """【v2.1 精度优先补充规则】
 - 不得仅凭新闻标题、字幕、文字说明、常识或上下文推测隐患。
 - 场景正常或有可见证据表明符合要求时，输出 has_hazard=false。
 - 因遮挡、模糊、信息不足而无法判断时，输出 has_hazard=false、confidence=低、subcategory 为空，并说明需要人工复核。
-- confidence=低 仅表示需要人工复核，不代表无隐患。"""
+- confidence=低 仅表示进入离线 review_required 统计，不代表无隐患，也不表示线上已有人工复核队列。"""
 
 
 def _sha256_text(text: str) -> str:

@@ -7,6 +7,7 @@ import com.safety.pojo.entity.Hazard;
 import com.safety.pojo.vo.HazardVO;
 import com.safety.service.mapper.HazardActionMapper;
 import com.safety.service.mapper.HazardMapper;
+import com.safety.service.service.support.HazardRequestIdLookup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,13 +49,16 @@ class HazardServiceImplCacheTest {
     @Mock
     private RedissonClient redissonClient;
     @Mock
+    private HazardRequestIdLookup requestIdLookup;
+    @Mock
     private RLock lock;
 
     private HazardServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new HazardServiceImpl(hazardMapper, hazardActionMapper, redisTemplate, redissonClient);
+        service = new HazardServiceImpl(hazardMapper, hazardActionMapper, null,
+                redisTemplate, redissonClient, null, requestIdLookup);
         service.init();
     }
 
@@ -86,7 +90,7 @@ class HazardServiceImplCacheTest {
         }).when(hazardMapper).insert(any(Hazard.class));
         when(hazardMapper.selectById(1L)).thenReturn(hazard);
         when(redissonClient.getLock(anyString())).thenReturn(lock);
-        when(lock.tryLock(3, 10, TimeUnit.SECONDS)).thenReturn(true);
+        when(lock.tryLock(3, TimeUnit.SECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(true);
         doThrow(new RuntimeException("redis down")).when(redisTemplate).delete(anyString());
 
@@ -126,7 +130,7 @@ class HazardServiceImplCacheTest {
     @Test
     void createRejectsInvalidCategoryBeforeInsert() throws Exception {
         when(redissonClient.getLock(anyString())).thenReturn(lock);
-        when(lock.tryLock(3, 10, TimeUnit.SECONDS)).thenReturn(true);
+        when(lock.tryLock(3, TimeUnit.SECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(false);
 
         HazardDTO dto = new HazardDTO();
@@ -139,7 +143,7 @@ class HazardServiceImplCacheTest {
 
     private AtomicReference<Hazard> stubSuccessfulInsert() throws InterruptedException {
         when(redissonClient.getLock(anyString())).thenReturn(lock);
-        when(lock.tryLock(3, 10, TimeUnit.SECONDS)).thenReturn(true);
+        when(lock.tryLock(3, TimeUnit.SECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(false);
         AtomicReference<Hazard> inserted = new AtomicReference<>();
         doAnswer(invocation -> {

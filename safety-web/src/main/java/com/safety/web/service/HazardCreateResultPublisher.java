@@ -1,6 +1,7 @@
 package com.safety.web.service;
 
 import com.safety.pojo.dto.HazardCreateResult;
+import com.safety.web.config.TraceContext;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,7 +34,15 @@ public class HazardCreateResultPublisher {
 
     private void send(HazardCreateResult result) {
         try {
-            rabbitTemplate.convertAndSend(exchange, routingKey, result);
+            String traceId = TraceContext.currentTraceId();
+            if (traceId != null && !traceId.isBlank()) {
+                rabbitTemplate.convertAndSend(exchange, routingKey, result, message -> {
+                    message.getMessageProperties().setHeader(TraceContext.TRACE_ID_HEADER, traceId);
+                    return message;
+                });
+            } else {
+                rabbitTemplate.convertAndSend(exchange, routingKey, result);
+            }
             meterRegistry.counter("hazard_create_result_publish_success_total").increment();
         } catch (RuntimeException e) {
             // 不能吞：消费者必须重试，否则 request 会永远停在 PUBLISHED。
