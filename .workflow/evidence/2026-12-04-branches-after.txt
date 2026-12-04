@@ -1,0 +1,4 @@
+* codex/chore-repo-cleanup 2131d78 [origin/main] Merge pull request #17 from liyuhh985/codex/docs-repo-optimization-plan
++ main                     2131d78 (E:/java/newProject) [origin/main] Merge pull request #17 from liyuhh985/codex/docs-repo-optimization-plan
+  remotes/origin/HEAD      -> origin/main
+  remotes/origin/main      2131d78 Merge pull request #17 from liyuhh985/codex/docs-repo-optimization-plan

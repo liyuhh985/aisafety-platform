@@ -1,0 +1,49 @@
++ codex/address-flow-plan                               a22f568 (E:/java/newProject-taxonomy-main-integration) [origin/main: ahead 6, behind 45] style: normalize research evidence whitespace
++ codex/bm25-main-merge-record                          ea93cf3 (E:/java/newProject-worktrees/bm25-main-merge-record) [origin/codex/bm25-main-merge-record] docs: record BM25 main merge completion
++ codex/bm25-mainline-integration                       6e2e145 (E:/java/newProject-worktrees/bm25-mainline-integration) [origin/codex/bm25-mainline-integration] style: normalize merged trace evidence file endings
+  codex/bm25-retrieval                                  d81c9ad feat(rag): add cached BM25 keyword retrieval
+* codex/chore-repo-cleanup                              2131d78 [origin/main] Merge pull request #17 from liyuhh985/codex/docs-repo-optimization-plan
+  codex/docs-repo-optimization-plan                     4ab578f [origin/codex/docs-repo-optimization-plan] docs: add repository optimization master plan
+  codex/fix-cautious-followup                           9504289 [origin/codex/fix-cautious-followup] fix(ai): keep A-class follow-ups when facts are cautious
+  codex/fix-clause-scoped-negation                      b6b5e10 [origin/codex/fix-clause-scoped-negation: ahead 1] fix(ai): preserve active issues across follow-up turns
+  codex/fix-locked-category-label                       6b46447 [origin/codex/fix-locked-category-label] fix(frontend): resolve bare subcategory codes to Chinese labels
+  codex/fix-missing-question-target                     137477b [origin/codex/fix-missing-question-target: ahead 1] fix(ai): scope slot negation to the quoted fact
+  codex/fix-multihazard-state                           b6b5e10 [origin/codex/fix-multihazard-state] fix(ai): preserve active issues across follow-up turns
+  codex/fix-negated-danger-signals                      7676cbe [origin/codex/fix-negated-danger-signals] fix(ai): ignore negated danger symptoms in emergency veto
+  codex/fix-placeholder-and-report                      d0f6753 [origin/codex/fix-placeholder-and-report: ahead 1] fix(ai): scope negation checks across clause boundaries
+  codex/fix-report-issue-coverage                       68e3973 [origin/codex/fix-report-issue-coverage] fix(ai): guarantee multi-hazard report coverage
+  codex/fix-slot-negation-scope                         137477b [origin/codex/fix-slot-negation-scope] fix(ai): scope slot negation to the quoted fact
++ codex/hazard-create-ai-idempotency                    08d6636 (E:/java/newProject-worktrees/hazard-create-ai-idempotency) [origin/codex/hazard-create-ai-idempotency] docs: stabilize CI references in final report
++ codex/hazard-lock-transaction-boundary                2f9bfb4 (E:/java/newProject-worktrees/hazard-lock-tx-boundary) [origin/codex/hazard-lock-transaction-boundary] fix(service): enforce REQUIRES_NEW tx runner and dual-thread lock contention IT
+  codex/hazard-reassign-handler-validation              b983521 test(ai): add vision annotation eval harness and reports
+  codex/improve-multi-hazard-question                   ccdb715 [origin/codex/improve-multi-hazard-question] fix(ai): phrase multi-hazard follow-ups naturally
+  codex/opendesign-model-switch                         281f292 [origin/codex/opendesign-model-switch] fix(ci): handle MySQL DATETIME rounding boundary in OutboxFencingIT
+  codex/planner-fix-on-main                             d790ea2 [origin/main: behind 286] fix(ai): prefer report when answering a pending question; widen planner window
++ codex/provider-resilience                             a0cffa1 (E:/java/newProject) [origin/codex/provider-resilience] docs(workflow): record green provider resilience CI
++ codex/rag-rerank-experiment                           1b829d1 (E:/java/newProject-rag-rerank) lab(rag): preserve runtime rerank prototype
+  codex/report-answer-guard                             3853f2f [origin/main: behind 285] fix(ai): don't let a planner answer short-circuit hazard reports
++ codex/rerank-production-integration                   e8c480c (E:/java/newProject-rerank-integration) [origin/codex/rerank-production-integration] data(rag): record failed production rerank gate
+  codex/taxonomy-v2-main-integration                    6bfd13d [origin/codex/taxonomy-v2-main-integration] merge(taxonomy): integrate v3 backend and evaluation with full-stack main
++ main                                                  1cd3f4a (E:/java/newProject-worktrees/docs-workflow-sync) [origin/main: behind 2] Merge pull request #16 from liyuhh985/codex/docs-workflow-sync
+  remotes/origin/HEAD                                   -> origin/main
+  remotes/origin/codex/bm25-main-merge-record           ea93cf3 docs: record BM25 main merge completion
+  remotes/origin/codex/bm25-mainline-integration        6e2e145 style: normalize merged trace evidence file endings
+  remotes/origin/codex/docs-repo-optimization-plan      4ab578f docs: add repository optimization master plan
+  remotes/origin/codex/fix-cautious-followup            9504289 fix(ai): keep A-class follow-ups when facts are cautious
+  remotes/origin/codex/fix-clause-scoped-negation       d0f6753 fix(ai): scope negation checks across clause boundaries
+  remotes/origin/codex/fix-locked-category-label        6b46447 fix(frontend): resolve bare subcategory codes to Chinese labels
+  remotes/origin/codex/fix-missing-question-target      a8baeeb fix(ai): reject off-target planner follow-up questions
+  remotes/origin/codex/fix-multihazard-state            b6b5e10 fix(ai): preserve active issues across follow-up turns
+  remotes/origin/codex/fix-negated-danger-signals       7676cbe fix(ai): ignore negated danger symptoms in emergency veto
+  remotes/origin/codex/fix-placeholder-and-report       52711c0 fix(ai): generate report supplements and block report questions
+  remotes/origin/codex/fix-report-issue-coverage        68e3973 fix(ai): guarantee multi-hazard report coverage
+  remotes/origin/codex/fix-slot-negation-scope          137477b fix(ai): scope slot negation to the quoted fact
+  remotes/origin/codex/hazard-create-ai-idempotency     08d6636 docs: stabilize CI references in final report
+  remotes/origin/codex/hazard-lock-transaction-boundary 2f9bfb4 fix(service): enforce REQUIRES_NEW tx runner and dual-thread lock contention IT
+  remotes/origin/codex/improve-multi-hazard-question    ccdb715 fix(ai): phrase multi-hazard follow-ups naturally
+  remotes/origin/codex/opendesign-model-switch          281f292 fix(ci): handle MySQL DATETIME rounding boundary in OutboxFencingIT
+  remotes/origin/codex/planner-routing-fix              576b7f1 fix(ai): prefer report when answering a pending question; widen planner window
+  remotes/origin/codex/provider-resilience              a0cffa1 docs(workflow): record green provider resilience CI
+  remotes/origin/codex/rerank-production-integration    e8c480c data(rag): record failed production rerank gate
+  remotes/origin/codex/taxonomy-v2-main-integration     6bfd13d merge(taxonomy): integrate v3 backend and evaluation with full-stack main
+  remotes/origin/main                                   2131d78 Merge pull request #17 from liyuhh985/codex/docs-repo-optimization-plan

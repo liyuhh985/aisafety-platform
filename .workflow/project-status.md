@@ -21,10 +21,11 @@
 - 2026-12-03 主线完成：三道旧题复测通过；RAG/Agent 项目串联 83；LeetCode 46 回溯验收通过。
 - 2026-12-03 锁/事务边界修复完成：`HazardServiceImpl.create/createAi` 使用 Redisson Watchdog，并用独立 `REQUIRES_NEW` 事务执行建单；分支 `codex/hazard-lock-transaction-boundary` 最终 `2f9bfb4`，本地 `192` 单测通过，GitHub Actions Run `#47140569146` 为 `192` Java 单测 + `12` 真容器 IT + Python `1158 passed` 全绿；完成报告：`.workflow/evidence/2026-12-03-hazard-lock-transaction-boundary-report.md`。
 - 2026-12-04 周五完整模拟完成：综合 84；自我介绍 82、项目 78、技术 82、AI/RAG 82、LeetCode 56 95。四个弱项留待 12-05 短复测。
+- 2026-12-04 仓库清理完成：4 条未合并线已推送 archive tag 并删除活动分支；19 条已合并本地 feature 和全部远端 feature 已删除；10 个工作树缩减到 2 个；原主工作树 29 项内容已备份并切回最新 main。证据：`.workflow/evidence/2026-12-04-branch-cleanup.md`。
 
 ## 正在处理
 
-- 仓库一次性优化：Work Package A 文档与工作流状态同步；后续按 `docs/superpowers/plans/2026-12-04-repository-optimization.md` 执行 B-G。
+- 仓库一次性优化：A 文档迁移和 B 分支清理已完成；正在执行 C 影子历史重建。
 - 无待合并业务实现项；`main` 已包含 BM25、Provider Resilience、TraceId、建单链路修复和锁/事务边界修复。
 
 ## 阻塞
@@ -41,7 +42,7 @@
 
 ## 下一步
 
-- 按总计划继续执行 Work Package B-G：分支与工作树清理、影子历史拆分、GitHub 治理、CI、文档和 release。
+- 按总计划继续执行 Work Package C-G：影子历史拆分、GitHub 治理、CI、文档和 release。
 - MIMO 额度恢复后，用一条受控请求验证 OpenDesign → MIMO 真实 Failover；在此之前不消耗真实额度。
 - BM25 已合入 `main`；后续仅在数据库可用时补跑真实检索评估，并观察索引 TTL、预热告警和运行指标。
 - 学习 `2B`（Prompt Injection 多层防线 + RAG 忠实度 Faithfulness 评测框架，可补进 Lab）并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
