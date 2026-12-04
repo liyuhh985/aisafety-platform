@@ -16,14 +16,14 @@
 - GitHub Actions 双栈 CI 与 Testcontainers（MySQL 8 / RabbitMQ 3.13 / Redis 7）集成测试套件（F1～F4）已提交推送（`51cf3f3` / `1fde750` / `281f292`），并在 GitHub Actions Run `#46585157668` 双作业全绿通过（`python-ci`: `1110 passed, 3 skipped, 6 subtests passed`；`java-ci`: `188` 单测 + `4` 项真容器 `*IT` 全通过，`BUILD SUCCESS`；报告：`.workflow/evidence/2026-12-01-ci-testcontainers-report.md`）。
 - 2026-12-02 ai-module 供应商/端点级轻量熔断与 Failover 已完成，分支 `codex/provider-resilience`，提交 `15cb964` / `f9dfe0d` / `3b519aa`；全量 `1158 passed, 3 skipped, 6 subtests passed`，最终只读审查为 Ready（报告：`.workflow/evidence/2026-12-01-provider-resilience-report.md`）。
 - 2026-12-02 AI 建单 requestId 唯一冲突回查边界已修复：`createAi` 通过独立 `HazardRequestIdLookup` 的 `REQUIRES_NEW` 事务读取已提交记录；分支 `codex/hazard-create-ai-idempotency`，提交 `92009a4` / `d4c4b84` / `f639da0` / `a769d9d` / `1c94e2f` / `97a16cd`；GitHub Actions Run `46908098110` 与收尾文档 Runs `46909364577` / `46910444858` 均双作业全绿（Java 188 单测 + 9 项真容器 IT，Python `1158 passed, 3 skipped, 6 subtests passed`；报告：`.workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-report.md`）。
-- 2026-12-04 BM25 关键词检索已合入集成候选主线：分支 `codex/bm25-mainline-integration`（基于 `2f9bfb4`），只 cherry-pick `d81c9ad`，新增依赖导入期降级提交 `eb8be2a`；GitHub Actions Runs `47277823854` / `47278917943` 双作业全绿（Python `1164 passed, 3 skipped, 6 subtests passed`，Java 单测 + 12 项真容器 IT 全过）；只读复审两轮后 Ready。完成报告：`.workflow/evidence/2026-12-04-bm25-mainline-integration-report.md`。
+- 2026-12-04 BM25 关键词检索已通过 PR #14 合入 `main`（merge commit `5e056a59200205b2fd670b473944aee665e50bcf`）：只 cherry-pick 来源提交 `d81c9ad`，并新增依赖导入期降级提交 `eb8be2a`；PR 检查与 `main` 合并后 Run `47281382181` 双作业全绿。集成分支最终提交 `6e2e145`；Python 全量回归 `1190 passed, 3 skipped, 6 subtests passed`，Java 单测 + 12 项真容器 IT 全过，前端 `23` 项测试和构建通过。完成报告：`.workflow/evidence/2026-12-04-bm25-mainline-integration-report.md`。
 
 ## 正在处理
 
 - Resilience4j 熔断器技术进阶学习；Python 轻量工程实现已完成，面试口述验收仍待完成。
 - `codex/provider-resilience` 已推送；GitHub Actions Run `46882311753` 双栈 CI 全绿。
-- `codex/hazard-create-ai-idempotency` 已推送，真实 MySQL 并发 RED/GREEN、双栈 CI 和只读审查均已完成；审查结论 Ready，等待合并决策。
-- codex/bm25-mainline-integration 已推送，BM25、Provider Resilience、TraceId 和建单链路已共存并通过 CI；等待最终合并 main 决策。
+- AI 建单幂等、Redisson 锁事务边界和并发回归已随 PR #14 合入 `main`。
+- 无待合并 BM25 实现项；`main` 已包含 BM25、Provider Resilience、TraceId 和建单链路修复。
 
 ## 阻塞
 
@@ -43,8 +43,8 @@
 - MIMO 额度恢复后，用一条受控请求验证 OpenDesign → MIMO 真实 Failover；在此之前不消耗真实额度。
 - 2026-12-01 主线学习：先读取学习台账，复测 Outbox 三个薄弱点，再进入 Spring 事务、AOP、Security、SSE。
 - 单开契约评估 Redisson 创建锁释放早于事务提交/固定租期问题，并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
-- `codex/hazard-create-ai-idempotency` 已通过只读审查 Ready，等待合并决策。
-- codex/bm25-mainline-integration 已 Ready，可在用户确认后合入 main；合并前如数据库恢复，补跑真实 BM25 检索评估。
+- AI 建单幂等与锁事务修复已随 PR #14 合入 `main`，无需继续保留待合并项。
+- BM25 已合入 `main`；后续仅在数据库可用时补跑真实检索评估，并观察索引 TTL、预热告警和运行指标。
 
 ## 前端去“AI 感”优化（2026-11-30）
 

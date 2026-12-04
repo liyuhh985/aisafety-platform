@@ -10,6 +10,7 @@
   - `e18ed81` docs: define BM25 mainline integration plan
   - `da2d9f4` feat(rag): add cached BM25 keyword retrieval（cherry picked from `d81c9ad`）
   - `eb8be2a` fix(rag): degrade when BM25 dependencies are unavailable
+  - `5e056a5` Merge pull request #14 from `codex/bm25-mainline-integration`
 - 完成时间：2026-12-04
 
 ## 集成内容
@@ -28,9 +29,10 @@
 | 语法检查 | `python -m py_compile config.py server.py tools/bm25_search.py tools/hybrid_search.py`，退出码 0 | 本地执行 |
 | BM25/检索定向测试 | `31 passed`，退出码 0 | 本地执行 |
 | Provider Resilience 定向测试 | `48 passed`，退出码 0 | 本地执行 |
-| 全量离线回归 | `1164 passed, 3 skipped, 6 subtests passed`，退出码 0 | 本地执行 |
+| 全量离线回归（合并 main 后） | `1190 passed, 3 skipped, 6 subtests passed`，退出码 0 | 本地执行 |
 | 缺失依赖导入测试 | 屏蔽 `jieba`/`rank_bm25` 后 `import server` 成功；BM25 调用抛 `BM25Unavailable` | `tests/test_bm25_search.py` |
-| 真实 CI | Java 单测、12 项 Testcontainers IT、Python 全量回归全部通过 | GitHub Actions Runs `47277823854` / `47278917943` |
+| 真实 CI | Java 单测、12 项 Testcontainers IT、Python 全量回归全部通过 | GitHub Actions Runs `47277823854` / `47278917943` / `47281382181` |
+| 前端验证 | `23` 项测试通过，Vite production build 通过 | 本地执行 |
 | 检索评估 | 本地 `127.0.0.1:3306` MySQL 连接拒绝，未重跑指标；未冒充通过 | `.workflow/evidence/2026-12-04-bm25-eval-not-run.log` |
 | 差异检查 | `git diff --check 2f9bfb4..eb8be2a` 退出码 0 | 本分支 |
 
@@ -53,7 +55,7 @@
 - 启动预热线程逐表串行；数据库不可达时会告警，剩余表靠运行时懒加载。
 - 当前 BM25 索引适合单实例、几千文档规模；多实例或十万级数据需独立搜索服务。
 - 因本机 MySQL 不可用，本次没有重新生成检索指标；旧评估仍然有效但不能冒充为本次集成后的新复测。
-- 该分支尚未合并到 `origin/main`，合并决策需用户另行确认。
+- PR #14 已合入 `main`，合并提交 `5e056a5`；后续只需补做数据库可用时的真实检索评估与运行观测。
 
 ## 停止条件检查
 
