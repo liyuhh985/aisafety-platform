@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/liyuhh985/aisafety-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/liyuhh985/aisafety-platform/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/liyuhh985/aisafety-platform?label=release)](https://github.com/liyuhh985/aisafety-platform/releases)
 
 一个面向城市安全隐患上报、智能分析与工单流转的全栈项目。系统由 Java 业务后端、Python AI 服务、流式对话、检索增强生成（RAG）、异步消息建单和角色化隐患工单闭环组成。
 
