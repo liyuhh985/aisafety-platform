@@ -17,13 +17,15 @@
 - 2026-12-02 ai-module 供应商/端点级轻量熔断与 Failover 已完成，分支 `codex/provider-resilience`，提交 `15cb964` / `f9dfe0d` / `3b519aa`；全量 `1158 passed, 3 skipped, 6 subtests passed`，最终只读审查为 Ready（报告：`.workflow/evidence/2026-12-01-provider-resilience-report.md`）。
 - 2026-12-02 AI 建单 requestId 唯一冲突回查边界已修复：`createAi` 通过独立 `HazardRequestIdLookup` 的 `REQUIRES_NEW` 事务读取已提交记录；分支 `codex/hazard-create-ai-idempotency`，提交 `92009a4` / `d4c4b84` / `f639da0` / `a769d9d` / `1c94e2f` / `97a16cd`；GitHub Actions Run `46908098110` 与收尾文档 Runs `46909364577` / `46910444858` 均双作业全绿（Java 188 单测 + 9 项真容器 IT，Python `1158 passed, 3 skipped, 6 subtests passed`；报告：`.workflow/evidence/2026-12-02-hazard-create-ai-request-id-lookup-report.md`）。
 - 2026-12-04 BM25 关键词检索已通过 PR #14 合入 `main`（merge commit `5e056a59200205b2fd670b473944aee665e50bcf`）：只 cherry-pick 来源提交 `d81c9ad`，并新增依赖导入期降级提交 `eb8be2a`；PR 检查与 `main` 合并后 Run `47281382181` 双作业全绿。集成分支最终提交 `6e2e145`；Python 全量回归 `1190 passed, 3 skipped, 6 subtests passed`，Java 单测 + 12 项真容器 IT 全过，前端 `23` 项测试和构建通过。完成报告：`.workflow/evidence/2026-12-04-bm25-mainline-integration-report.md`。
+- 2026-12-02 P2 模型推理核心认知（Prefill/Decode、KV Cache、TTFT/TPOT、PagedAttention、量化）验收 86 分，状态 `已掌握`，下次复习 `2026-12-06`；不写成做过 vLLM 部署或源码实践。
+- 2026-12-03 主线完成：三道旧题复测通过；RAG/Agent 项目串联 83；LeetCode 46 回溯验收通过。
+- 2026-12-03 锁/事务边界修复完成：`HazardServiceImpl.create/createAi` 使用 Redisson Watchdog，并用独立 `REQUIRES_NEW` 事务执行建单；分支 `codex/hazard-lock-transaction-boundary` 最终 `2f9bfb4`，本地 `192` 单测通过，GitHub Actions Run `#47140569146` 为 `192` Java 单测 + `12` 真容器 IT + Python `1158 passed` 全绿；完成报告：`.workflow/evidence/2026-12-03-hazard-lock-transaction-boundary-report.md`。
+- 2026-12-04 周五完整模拟完成：综合 84；自我介绍 82、项目 78、技术 82、AI/RAG 82、LeetCode 56 95。四个弱项留待 12-05 短复测。
 
 ## 正在处理
 
-- Resilience4j 熔断器技术进阶学习；Python 轻量工程实现已完成，面试口述验收仍待完成。
-- `codex/provider-resilience` 已推送；GitHub Actions Run `46882311753` 双栈 CI 全绿。
-- AI 建单幂等、Redisson 锁事务边界和并发回归已随 PR #14 合入 `main`。
-- 无待合并 BM25 实现项；`main` 已包含 BM25、Provider Resilience、TraceId 和建单链路修复。
+- 仓库一次性优化：Work Package A 文档与工作流状态同步；后续按 `docs/superpowers/plans/2026-12-04-repository-optimization.md` 执行 B-G。
+- 无待合并业务实现项；`main` 已包含 BM25、Provider Resilience、TraceId、建单链路修复和锁/事务边界修复。
 
 ## 阻塞
 
@@ -32,19 +34,17 @@
 ## 待验证
 
 - 下一次全新会话能否只凭工作流台账恢复学习状态，并避免无理由重复旧主题。
-- Testcontainers 与 GitHub Actions 的 90 秒面试口述尚待 2026-12-04 验收。
-- Resilience4j/Python 熔断实现已完成，但尚未完成口述验收，不计入已掌握主题。
-- （代码走查待办）`HazardServiceImpl.create` 与 `createAi` 的 Redisson 创建锁在方法 `finally` 中释放，早于 `@Transactional` 代理提交事务；同时 `tryLock(3, 10, ...)` 使用固定 10 秒租期，锁可能提前失效。需单独契约评估“提交后释放/续租或移除无效锁”。
-- BM25 集成后因本机 MySQL 不可用未重跑检索指标；历史评估保留但不得冒充为本次复测。_lifespan 预热 warning 尚无自动化断言。
+- Work Package A 本地整体测试通过：Java 192 单测、Python `1190 passed, 3 skipped`、前端 23 测试与 build 全绿；GitHub Actions Run `47308991083` 的 Java Testcontainers IT 与 Python CI 均通过。
+- 2026-12-04 周五模拟集中完成 `TraceId`、`Testcontainers/CI`、`Provider Resilience`、`P2 模型推理认知` 与 `2A 锁/事务修复` 的 90 秒脱稿串联。
+- BM25 集成后因本机 MySQL 不可用未重跑检索指标；历史评估保留但不得冒充为本次复测。`_lifespan` 预热 warning 尚无自动化断言。
+- （范围外新发现待办）`FileAssetService.register(...)` 未对实体设置 `visibility` 默认值，在无列默认值的 `tb_file_asset`（`NOT NULL`）上直接调用会触发 SQL 约束异常；需另开契约评估补充默认 `VISIBILITY_AUTHENTICATED`。
 
 ## 下一步
 
-- 已完成 `codex/provider-resilience` 推送与双栈 CI；后续按面试/生产节奏推进，不再保留实现尾巴。
+- 按总计划继续执行 Work Package B-G：分支与工作树清理、影子历史拆分、GitHub 治理、CI、文档和 release。
 - MIMO 额度恢复后，用一条受控请求验证 OpenDesign → MIMO 真实 Failover；在此之前不消耗真实额度。
-- 2026-12-01 主线学习：先读取学习台账，复测 Outbox 三个薄弱点，再进入 Spring 事务、AOP、Security、SSE。
-- 单开契约评估 Redisson 创建锁释放早于事务提交/固定租期问题，并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
-- AI 建单幂等与锁事务修复已随 PR #14 合入 `main`，无需继续保留待合并项。
 - BM25 已合入 `main`；后续仅在数据库可用时补跑真实检索评估，并观察索引 TTL、预热告警和运行指标。
+- 学习 `2B`（Prompt Injection 多层防线 + RAG 忠实度 Faithfulness 评测框架，可补进 Lab）并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
 
 ## 前端去“AI 感”优化（2026-11-30）
 

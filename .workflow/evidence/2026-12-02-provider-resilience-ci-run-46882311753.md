@@ -17,3 +17,5 @@
 
 - GitHub 提示 `actions/checkout@v4`、`actions/setup-python@v5`、`actions/setup-java@v4`、`actions/upload-artifact@v4` 的 Node.js 20/旧版本弃用告警。
 - 本次未修改 CI 配置，避免扩大任务范围；后续可单开维护任务升级 Action 版本。
+
+- 最终推送 Run：46882815036（https://github.com/liyuhh985/aisafety-platform/actions/runs/46882815036），HEAD 0cffa1，java-ci 与 python-ci 均为 success。
