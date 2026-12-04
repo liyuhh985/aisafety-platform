@@ -11,6 +11,7 @@ import com.safety.pojo.vo.HazardMapVO;
 import com.safety.service.mapper.HazardActionMapper;
 import com.safety.service.mapper.HazardMapper;
 import com.safety.service.mapper.UserMapper;
+import com.safety.service.service.support.HazardRequestIdLookup;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,13 +58,15 @@ class HazardStateTransitionTest {
     private StringRedisTemplate redisTemplate;
     @Mock
     private RedissonClient redissonClient;
+    @Mock
+    private HazardRequestIdLookup requestIdLookup;
 
     private HazardServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new HazardServiceImpl(hazardMapper, hazardActionMapper, userMapper,
-                redisTemplate, redissonClient, null);
+                redisTemplate, redissonClient, null, requestIdLookup);
         service.init();
     }
 

@@ -17,3 +17,11 @@
 - 放弃的选项：Java 全局熔断、Tenacity/Resilience4j Python 客户端、跨进程 Redis 熔断共享。
 - 影响范围：`ai-module/core/provider_resilience.py`、Agent LLM 调用、VisionClient、配置与离线测试。
 - 后续复核条件：推分支后双栈 CI 全绿；MIMO 额度恢复后完成一次真实主备 smoke；若多副本部署需要一致熔断，再单独立项跨进程方案。
+
+## 2026-12-02 - 唯一冲突后的 requestId 回查使用新事务
+
+- 决定：`createAi` 捕获 `DuplicateKeyException` 后，通过独立 `HazardRequestIdLookup` Bean 的 `REQUIRES_NEW` 事务读取已提交记录。
+- 原因：原 RR 事务的 consistent read 可能继续返回首次快照中的 `null`；原 MyBatis Session 也不能提供跨事务可见性。
+- 放弃的选项：全局切换 READ_COMMITTED、同事务 `FOR UPDATE`、依赖 MQ 重试兜底。
+- 影响范围：仅 AI 建单冲突回查路径；外层 RR、MQ 协议和唯一索引保持不变。
+- 后续复核条件：真实并发 `*IT`、全量单测和全部容器 IT 全绿；GitHub Actions Run `46908098110` 与收尾文档 Runs `46909364577` / `46910444858` 均已满足。

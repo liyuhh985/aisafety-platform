@@ -24,6 +24,7 @@ import com.safety.service.mapper.HazardMapper;
 import com.safety.service.mapper.UserMapper;
 import com.safety.service.service.FileAssetService;
 import com.safety.service.service.HazardService;
+import com.safety.service.service.support.HazardRequestIdLookup;
 import com.safety.service.service.support.HazardTypeNormalizer;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +54,7 @@ public class HazardServiceImpl implements HazardService {
     private final StringRedisTemplate redisTemplate;
     private final RedissonClient redissonClient;
     private final FileAssetService fileAssetService;
+    private final HazardRequestIdLookup requestIdLookup;
     /** 已撤回：仅创建人本人、仅 status=0 时可达；普通用户与处理人不可见，管理员可见可统计 */
     private static final int STATUS_WITHDRAWN = 5;
     private static final ObjectMapper objectMapper = new ObjectMapper()
@@ -60,26 +62,21 @@ public class HazardServiceImpl implements HazardService {
 
     private Cache<Long, HazardVO> localCache;
 
-    public HazardServiceImpl(HazardMapper hazardMapper,
-                             HazardActionMapper hazardActionMapper,
-                             StringRedisTemplate redisTemplate,
-                             RedissonClient redissonClient) {
-        this(hazardMapper, hazardActionMapper, null, redisTemplate, redissonClient, null);
-    }
-
     @Autowired
     public HazardServiceImpl(HazardMapper hazardMapper,
                              HazardActionMapper hazardActionMapper,
                              UserMapper userMapper,
                              StringRedisTemplate redisTemplate,
                              RedissonClient redissonClient,
-                             FileAssetService fileAssetService) {
+                             FileAssetService fileAssetService,
+                             HazardRequestIdLookup requestIdLookup) {
         this.hazardMapper = hazardMapper;
         this.hazardActionMapper = hazardActionMapper;
         this.userMapper = userMapper;
         this.redisTemplate = redisTemplate;
         this.redissonClient = redissonClient;
         this.fileAssetService = fileAssetService;
+        this.requestIdLookup = requestIdLookup;
     }
 
     @PostConstruct
@@ -210,9 +207,9 @@ public class HazardServiceImpl implements HazardService {
             try {
                 hazardMapper.insert(hazard);
             } catch (DuplicateKeyException e) {
-                // 唯一索引冲突 = 并发/重复消费：回查已有记录直接返回
+                // 唯一索引已保证赢家提交；必须在新事务/新 SqlSession 中读取最新已提交记录。
                 if (hasRequestId) {
-                    Hazard existing = hazardMapper.selectByRequestId(requestId);
+                    Hazard existing = requestIdLookup.findByRequestId(requestId);
                     if (existing != null) {
                         return toVO(existing);
                     }
