@@ -26,8 +26,8 @@
 - 2026-12-04 GitHub 治理完成：MIT License、SECURITY、CONTRIBUTING、CODE_OF_CONDUCT、PR/Issue 模板、Dependabot、Topics 和 main protection 已配置。Community health 从 28% 提升到 85%。
 - 2026-12-04 安全告警清零：前端 6 个安全告警已通过 lockfile 修复；Dependabot open alerts 为 0。
 - 2026-12-04 CI 可复现完成：Maven Wrapper 3.9.9、Python 3.11 lock、Node 22、Frontend Build & Test、Docs Link Check、workflow 权限/并发/timeout 已落地；PR #46 四项 checks 全绿。
-- 2026-12-04 首次发布完成：`v0.1.0` annotated tag 和 GitHub Release 已创建，tag 指向 `8178a7e`；release URL：https://github.com/liyuhh985/aisafety-platform/releases/tag/v0.1.0。发布后 main 追加最终审计和 Testcontainers f2 稳定性修复，当前 main 为 `432ff4e`。
-- 2026-12-04 Testcontainers f2 稳定性修复已合入：测试前等待 Rabbit listener 与 queue consumer ready；PR #56 连续 Java CI 通过。最终 Community health 100%，open PR 0，Dependabot alerts 0。
+- 2026-12-04 首次发布完成：`v0.1.0` annotated tag 和 GitHub Release 已创建，tag 指向 `8178a7e`；release URL：https://github.com/liyuhh985/aisafety-platform/releases/tag/v0.1.0。发布后 main 追加最终审计和 Testcontainers f2 稳定性修复，last audited main 为 `7d62f94`; 后续 docs-only merge 可能继续推进 main。
+- 2026-12-04 Testcontainers f2 稳定性修复已合入：测试前等待 Rabbit listener 与 queue consumer ready；PR #56 连续 Java CI 通过。最终 Community health 100%，open PR 0，Dependabot alerts 0；last audited main CI Run `47346531852` 全绿。
 
 ## 正在处理
 

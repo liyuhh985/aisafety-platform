@@ -1,7 +1,8 @@
 # 最终仓库审计
 
 - 日期：2026-12-04
-- main：`432ff4e`
+- last audited main：`7d62f94`
+- 说明：v0.1.0 之后的文档、审计和测试稳定性提交都是追加提交；后续 docs-only merge 可能继续推进 main。
 - v0.1.0 tag：`8178a7e`（发布准备 merge）
 - 发布后 main 仅新增文档审计和测试稳定性修复
 - release：`v0.1.0`
@@ -39,6 +40,8 @@
   - approval 数 0（当前单人维护；增加协作者后改为 1）
 
 ## CI
+
+- last audited main CI Run `47346531852`：success。
 
 - Java Unit & Testcontainers IT
 - Python Offline Deterministic Suite

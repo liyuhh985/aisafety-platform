@@ -13,7 +13,7 @@
 
 ## 最终状态
 
-- main：`432ff4e`
+- last audited main：`7d62f94`
 - release tag：`v0.1.0` -> `8178a7e`
 - post-release：`f2` Testcontainers readiness fix + final audit
 - release：`v0.1.0`
