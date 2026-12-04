@@ -1,5 +1,9 @@
 import math
+import os
+import subprocess
+import sys
 from itertools import count
+from pathlib import Path
 
 import pytest
 
@@ -204,3 +208,43 @@ def test_warm_builds_index_without_query():
     store.warm("tb_hazard_case")
 
     assert calls == ["tb_hazard_case"]
+
+def test_bm25_module_reports_unavailable_when_dependencies_are_blocked(monkeypatch):
+    import tools.bm25_search as bm25_module
+
+    monkeypatch.setattr(bm25_module, "jieba", None)
+    monkeypatch.setattr(bm25_module, "BM25Plus", None)
+    monkeypatch.setattr(bm25_module, "_BM25_IMPORT_ERROR", ImportError("blocked"))
+
+    with pytest.raises(bm25_module.BM25Unavailable):
+        bm25_module.bm25_search("消防通道", "tb_hazard_case")
+
+
+def test_server_import_survives_missing_bm25_dependencies():
+    code = r'''
+import builtins
+
+_real_import = builtins.__import__
+
+def _blocked_import(name, globals=None, locals=None, fromlist=(), level=0):
+    if name in {"jieba", "rank_bm25"} or name.startswith("jieba.") or name.startswith("rank_bm25."):
+        raise ImportError("blocked BM25 dependency")
+    return _real_import(name, globals, locals, fromlist, level)
+
+builtins.__import__ = _blocked_import
+import server
+print("server-import-ok")
+'''
+    ai_root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, OPENDESIGN_API_KEY="ci-dummy", MIMO_API_KEY="ci-dummy")
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ai_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "server-import-ok" in result.stdout
