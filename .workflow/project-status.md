@@ -34,7 +34,7 @@
 ## 待验证
 
 - 下一次全新会话能否只凭工作流台账恢复学习状态，并避免无理由重复旧主题。
-- Work Package A 本地整体测试通过：Java 192 单测、Python `1190 passed, 3 skipped`、前端 23 测试与 build 全绿；Testcontainers 12 项 IT 待 GitHub Actions 验证。
+- Work Package A 本地整体测试通过：Java 192 单测、Python `1190 passed, 3 skipped`、前端 23 测试与 build 全绿；GitHub Actions Run `47308991083` 的 Java Testcontainers IT 与 Python CI 均通过。
 - 2026-12-04 周五模拟集中完成 `TraceId`、`Testcontainers/CI`、`Provider Resilience`、`P2 模型推理认知` 与 `2A 锁/事务修复` 的 90 秒脱稿串联。
 - BM25 集成后因本机 MySQL 不可用未重跑检索指标；历史评估保留但不得冒充为本次复测。`_lifespan` 预热 warning 尚无自动化断言。
 - （范围外新发现待办）`FileAssetService.register(...)` 未对实体设置 `visibility` 默认值，在无列默认值的 `tb_file_asset`（`NOT NULL`）上直接调用会触发 SQL 约束异常；需另开契约评估补充默认 `VISIBILITY_AUTHENTICATED`。
