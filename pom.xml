@@ -32,7 +32,7 @@
         <hutool.version>5.8.34</hutool.version>
         <minio.version>8.5.10</minio.version>
         <caffeine.version>3.1.8</caffeine.version>
-        <redisson.version>3.34.0</redisson.version>
+        <redisson.version>4.8.0</redisson.version>
         <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
