@@ -89,6 +89,29 @@ class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
         rabbitAdmin.purgeQueue(queue, false);
         rabbitAdmin.purgeQueue(dlq, false);
         rabbitAdmin.purgeQueue(resultQueue, false);
+        warmUpCreateConsumer();
+    }
+
+    private void warmUpCreateConsumer() {
+        String requestId = "req-it-warmup-" + UUID.randomUUID().toString().substring(0, 8);
+        HazardCreateMessage payload = new HazardCreateMessage();
+        payload.setRequestId(requestId);
+        payload.setUserId(1L);
+        payload.setCategory("fire/fire_lane_blocked");
+        payload.setDescription("warm up hazard create consumer");
+
+        try {
+            sendWithTrace(objectMapper.writeValueAsBytes(payload), "trace-it-warmup");
+            Message reply = receiveNonNull(resultQueue, 15_000L);
+            HazardCreateResult result = objectMapper.readValue(reply.getBody(), HazardCreateResult.class);
+            assertEquals("SUCCESS", result.getStatus());
+            assertEquals(requestId, result.getRequestId());
+            rabbitAdmin.purgeQueue(queue, false);
+            rabbitAdmin.purgeQueue(dlq, false);
+            rabbitAdmin.purgeQueue(resultQueue, false);
+        } catch (Exception e) {
+            throw new IllegalStateException("hazard create consumer warm-up failed", e);
+        }
     }
 
     private void awaitCreateConsumerReady() {

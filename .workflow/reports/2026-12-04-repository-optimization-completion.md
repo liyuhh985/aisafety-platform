@@ -13,11 +13,13 @@
 
 ## 最终状态
 
-- main：`8178a7e`
+- main：`432ff4e`
+- release tag：`v0.1.0` -> `8178a7e`
+- post-release：`f2` Testcontainers readiness fix + final audit
 - release：`v0.1.0`
 - 本地/远端分支：仅 main
 - worktree：仅主工作树
-- community health：85%
+- community health：100%
 - main protection：已启用
 
 ## 证据

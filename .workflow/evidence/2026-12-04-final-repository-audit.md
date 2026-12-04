@@ -1,7 +1,9 @@
 # 最终仓库审计
 
 - 日期：2026-12-04
-- main：`8178a7e`
+- main：`432ff4e`
+- v0.1.0 tag：`8178a7e`（发布准备 merge）
+- 发布后 main 仅新增文档审计和测试稳定性修复
 - release：`v0.1.0`
 - release URL：https://github.com/liyuhh985/aisafety-platform/releases/tag/v0.1.0
 
@@ -25,7 +27,7 @@
 
 - Open PR：0
 - Open Dependabot alerts：0
-- Community health：85%
+- Community health：100%
 - License：MIT
 - 已有：README、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT、PR template、Issue forms、Dependabot
 - main protection：
@@ -43,6 +45,11 @@
 - Frontend Build & Test
 - Docs Link Check
 - GitGuardian Security Checks
+
+## 发布后补充
+
+- `HazardCreateFaultInjectionIT.f2` 已改为等待 Rabbit listener 和 queue consumer ready，连续 Java CI 通过。
+- `CODE_OF_CONDUCT.md` 已合入，Community health 达到 100%。
 
 ## 已知边界
 

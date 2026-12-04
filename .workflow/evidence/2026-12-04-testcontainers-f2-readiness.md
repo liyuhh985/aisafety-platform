@@ -15,7 +15,7 @@
 - 所有 `RabbitListenerEndpointRegistry` listener container `isRunning()`。
 - `hazard.create.queue` 的 `consumerCount > 0`。
 
-满足后再 purge 队列并执行测试。等待上限 15 秒。
+满足后先发送一条真实 warm-up 消息并等待 SUCCESS 回执，确认 broker→consumer→service→reply 全链路已活，再 purge 队列并执行测试。等待上限 15 秒。
 
 ## 本地验证
 

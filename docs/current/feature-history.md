@@ -34,6 +34,10 @@ PR #14 把文档、Tracker、CI、Provider Resilience、幂等、锁事务和 BM
 | MinIO 安全版本更新 | `96ce9dc` |
 | 前端安全依赖修复 | `5ea8602` |
 | CI 与依赖可复现 | `d6df48f` |
+| 当前仓库事实文档 | `a8dc3a8` |
+| v0.1.0 发布准备 | `8178a7e` |
+| Testcontainers f2 稳定性修复 | `35e5351` |
+| 最终仓库审计 | `432ff4e` |
 
 ## 约束
 
