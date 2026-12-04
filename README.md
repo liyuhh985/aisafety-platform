@@ -204,6 +204,8 @@ npm run build
 - [前端说明](frontend/README.md)
 - [部署说明](docs/deployment/safety-platform-deployment.md)
 - [评测与压测摘要](docs/evidence/README.md)
+- [仓库操作规范](docs/current/repository-operations.md)
+- [功能分离历史](docs/current/feature-history.md)
 
 ## 已知边界
 

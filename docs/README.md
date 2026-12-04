@@ -14,6 +14,8 @@
 - [current/security-files-lifecycle.md](./current/security-files-lifecycle.md) — 认证、权限、状态机、文件、缓存
 - [current/evaluation-observability-testing.md](./current/evaluation-observability-testing.md) — 评估、指标、测试、容量
 - [current/interview-fact-card.md](./current/interview-fact-card.md) — 面试事实卡与禁止表述
+- [current/repository-operations.md](./current/repository-operations.md) — 仓库分支、PR、清理与发布规范
+- [current/feature-history.md](./current/feature-history.md) — PR #14 功能分离后的合并历史
 
 ## 前端补丁
 
