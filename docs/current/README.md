@@ -15,6 +15,8 @@
 | [security-files-lifecycle.md](./security-files-lifecycle.md) | JWT、会话撤销、角色与对象级鉴权、工单状态机、文件生命周期、限流、缓存 |
 | [evaluation-observability-testing.md](./evaluation-observability-testing.md) | 视觉与语义评估、指标边界、日志/指标/告警、测试与压测、工程缺口 |
 | [interview-fact-card.md](./interview-fact-card.md) | 面试用项目事实卡：数字、边界、常见追问短答 |
+| [repository-operations.md](./repository-operations.md) | 分支、PR、检查、合并后清理、归档和发布规范 |
+| [feature-history.md](./feature-history.md) | PR #14 功能分离后的 merge 历史与原始提交映射 |
 
 ## 前端补丁
 
