@@ -12,15 +12,15 @@
 
 ## 验收标准
 
-- [ ] 新建独立集成分支，基线取决于用户最终确认；不得直接在当前脏工作区操作。
-- [ ] 只 cherry-pick `d81c9ad` 的 13 个 BM25 文件，不把来源分支中的地址确认计划等无关文档带入。
-- [ ] `ai-module/tools/hybrid_search.py` 使用 `bm25_search`，不再保留原 `keyword_search` 实现。
-- [ ] Provider Resilience 的配置、模型槽位、启动逻辑和依赖保持不回退。
-- [ ] BM25 依赖、索引缓存、失效、预热和降级路径在合并后的 `config.py` / `server.py` 中保持可用。
-- [ ] 定向 Python 测试、检索契约测试、全量离线 Python 回归和语法检查通过。
-- [ ] 若数据库环境允许，重跑 BM25 检索评估并与 `docs/evidence/2026-11-29-bm25-retrieval-eval.txt` 对照；无法运行时必须如实记录原因，不得声称复测通过。
-- [ ] 只读验证子代理返回 Ready，确认无无关历史文件、无 Provider Resilience 回退、测试证据有效。
-- [ ] 完成报告、项目状态和决定记录更新；分支已提交并推送。
+- [x] 新建独立集成分支，基线取决于用户最终确认；不得直接在当前脏工作区操作。
+- [x] 只 cherry-pick `d81c9ad` 的 13 个 BM25 文件，不把来源分支中的地址确认计划等无关文档带入。
+- [x] `ai-module/tools/hybrid_search.py` 使用 `bm25_search`，不再保留原 `keyword_search` 实现。
+- [x] Provider Resilience 的配置、模型槽位、启动逻辑和依赖保持不回退。
+- [x] BM25 依赖、索引缓存、失效、预热和降级路径在合并后的 `config.py` / `server.py` 中保持可用。
+- [x] 定向 Python 测试、检索契约测试、全量离线 Python 回归和语法检查通过。
+- [x] 若数据库环境允许，重跑 BM25 检索评估并与 `docs/evidence/2026-11-29-bm25-retrieval-eval.txt` 对照；无法运行时必须如实记录原因，不得声称复测通过。
+- [x] 只读验证子代理返回 Ready，确认无无关历史文件、无 Provider Resilience 回退、测试证据有效。
+- [x] 完成报告、项目状态和决定记录更新；分支已提交并推送。
 
 ## 本次不做什么
 
