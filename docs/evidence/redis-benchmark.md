@@ -10,9 +10,9 @@
 | 测试时间 | 2026-07-19 17:27 / 18:01 |
 | Java 版本 | 21.0.8 |
 | Spring Boot | 3.3.5 |
-| MySQL | 106.53.219.214:3306 |
-| Redis | 106.53.219.214:6379, db2 |
-| MinIO | 106.53.219.214:9100 |
+| MySQL | server.example.com:3306 |
+| Redis | server.example.com:6379, db2 |
+| MinIO | server.example.com:9100 |
 | 测试方式 | curl 各接口 5 次取平均值 |
 
 ---
@@ -43,7 +43,7 @@ Token 和验证码存在 JVM 内存的 ConcurrentHashMap 中，应用重启即�
 
 ## 为什么 MemoryStore（本地）比 Redis（远程）快？
 
-MemoryStore 在 JVM 堆内存里，Redis 在云端 106.53.219.214，中间 ~30ms 网络延迟。
+MemoryStore 在 JVM 堆内存里，Redis 在云端 server.example.com，中间 ~30ms 网络延迟。
 
 Redis 不可替代的价值：
 

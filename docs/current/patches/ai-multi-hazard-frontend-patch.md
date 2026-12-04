@@ -55,7 +55,7 @@ if (majorCode) fd.append('selected_major_code', majorCode)
 ## 3. 「改报 XX」入口的语义要改（新界面若保留它）
 
 > 现状（据 10/13 13:51 那次构建的线上产物 `/var/www/safety-platform/assets/HomeView-CM2I5ZIf.js`
-> 与源码 `/home/ubuntu/aisafety-platform-frontend/src/views/HomeView.vue`）：**跨大类越界时**
+> 与源码 `frontend/src/views/HomeView.vue`）：**跨大类越界时**
 > 会渲染一条「改报 XX」行动条（`suggested_major_code` 非空时出现），点了**就地切大类并重发上一句**。
 > 现在这么做**没用**（后端忽略中途改选）。新界面若保留这个入口，按下面改；若干脆不做，跳过本节。
 

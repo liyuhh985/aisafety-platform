@@ -71,7 +71,7 @@ from core.slot_schemas import (
     missing_decision_slots,
     missing_report_slots,
 )
-from core.stream_guard import QUESTION_DROP, guard_stream, question_limiter
+from core.stream_guard import QUESTION_DROP, QUESTION_DROP_LIKE, guard_stream, question_limiter
 from core.uncertainty import active_danger_term, assess, echo_slots
 from core.semantic_verifier import verify_weak_slots
 from core.trace import submit_with_context
@@ -585,7 +585,7 @@ def _major_codes(value) -> list:
     return out
 
 # 并列追问里的序号：只做展示，不进任何判据。
-_CLAUSE_NUMBERS = ("①", "②", "③")
+_CLAUSE_NUMBERS = ("一是", "二是", "三是")
 _CLAUSE_COUNTS = {2: "两", 3: "三"}
 
 
@@ -619,6 +619,36 @@ def _active_issues(focus, in_major) -> list:
         if not code or code in seen:
             continue
         out.append(issue)
+        seen.add(code)
+        if len(out) >= MAX_ACTIVE_HAZARDS:
+            break
+    return out
+
+
+def _merge_previous_issues(current_issues, previous_issues, locked_majors,
+                           category_slots, correction: bool=False) -> list:
+    """Keep previously active issues when the planner omits one on a later turn."""
+    if correction:
+        return list(current_issues)
+    out = list(current_issues)
+    seen = {
+        str((issue or {}).get("subcategory_code") or "")
+        for issue in current_issues
+        if (issue or {}).get("subcategory_code")
+    }
+    for issue in previous_issues or []:
+        code = str((issue or {}).get("subcategory_code") or "")
+        if not code or code in seen:
+            continue
+        major = SUBCATEGORY_TO_MAJOR.get(code) or str((issue or {}).get("major_code") or "")
+        if locked_majors and major not in locked_majors:
+            continue
+        carried = dict(issue)
+        carried["major_code"] = major
+        carried["slots"] = dict(
+            (category_slots or {}).get(code) or carried.get("slots") or {}
+        )
+        out.append(carried)
         seen.add(code)
         if len(out) >= MAX_ACTIVE_HAZARDS:
             break
@@ -842,6 +872,13 @@ def understand(state: AssistantState, config=None) -> dict:
                  "subcategory_code": locked_subcategory,
                  "slots": dict((state.get("category_slots") or {}).get(locked_subcategory) or {})}
     issues = _active_issues(focus, in_major)
+    issues = _merge_previous_issues(
+        issues,
+        state.get("issues") or [],
+        locked_majors,
+        state.get("category_slots") or {},
+        correction=correction,
+    )
 
     if out_of_major:
         _emit_chunk(_scope_notice(
@@ -922,7 +959,9 @@ def understand(state: AssistantState, config=None) -> dict:
             else unverified.get(issue["subcategory_code"], [])
         )
         issue["slot_evidence"] = dict(audit_by_issue.get(issue["subcategory_code"]) or {})
-    no_questions = verdict["danger_veto"] or verdict["uncertainty_level"] == "cautious"
+    # Cautious facts may downgrade a full report, but they must not suppress an
+    # A-class follow-up. Only an active danger veto forbids questions.
+    no_questions = verdict["danger_veto"]
     policy = decide_next_action(plan, {
         **state, "user_text": user_text, "missing": missing, **verdict,
     })
@@ -1184,13 +1223,13 @@ def _parallel_slot_question(state: AssistantState) -> str:
         slot = next((s for s in get_slot_schema(code) if s.key == keys[0]), None)
         if slot is None:
             continue
-        clauses.append("%s『%s』%s" % (
+        clauses.append("%s%s方面，%s" % (
             _CLAUSE_NUMBERS[len(clauses)], SUBCATEGORY_LABELS.get(code, code),
             slot.question))
     if len(clauses) < 2:
         return ""
     logger.info("slot_question_multi clauses=%d codes=%s", len(clauses), codes)
-    return "还想确认%s件事：%s" % (
+    return "还需要分别确认%s点：%s" % (
         _CLAUSE_COUNTS.get(len(clauses), len(clauses)), "".join(clauses))
 
 
@@ -1987,6 +2026,71 @@ def _unverified_by_issue(entries) -> dict:
     return grouped
 
 
+def _issue_label(code: str) -> str:
+    pair = normalize_taxonomy(code)
+    return SUBCATEGORY_LABELS.get(pair[1], code) if pair else code
+
+
+def _missing_report_issue_entries(state: AssistantState, body: str) -> list[tuple[int, dict]]:
+    """Return active issues whose section is absent from the generated report."""
+    text = str(body or "")
+    normalized_text = text.replace("/", "").replace(" ", "")
+    issues = _report_issues(state)
+    if len(issues) < 2:
+        return []
+    entries = []
+    for index, issue in enumerate(issues, 1):
+        code = str((issue or {}).get("subcategory_code") or "")
+        if not code:
+            continue
+        label = _issue_label(code)
+        if f"隐患{index}" in text and label.replace("/", "") in normalized_text:
+            continue
+        entries.append((index, issue))
+    return entries
+
+
+def _supplemental_report_prompt(state: AssistantState, entries, preliminary: bool) -> str:
+    blocks = []
+    results = state.get("category_results") or {}
+    for index, issue in entries:
+        code = str((issue or {}).get("subcategory_code") or "")
+        single = dict(state)
+        single["issues"] = [issue]
+        single["categories"] = [code]
+        single["category_results"] = {code: results.get(code) or {}}
+        block = _issue_blocks(single)[0]
+        block = block.replace("[隐患1]", f"[隐患{index}]", 1)
+        blocks.append(block)
+    mode = "初步报告" if preliminary else "完整报告"
+    return (
+        "前文{}漏掉了以下 active 隐患。请只补写这些漏掉的隐患，不要重复已经输出的内容。\n"
+        "每一条都用自然语言写清楚现场事实、法规依据、类似案例和处置建议。\n"
+        "不要输出内部方括号标签、法规编号数组或检索结果数组；不要提问；"
+        "不要询问地址，也不要邀请用户建单。\n\n{}\n"
+    ).format(mode, "\n\n".join(blocks))
+
+
+def _append_supplemental_report(state: AssistantState, body: str, dict_msgs,
+                                preliminary: bool, cancellation) -> str:
+    entries = _missing_report_issue_entries(state, body)
+    if not entries:
+        return body
+    prompt = _supplemental_report_prompt(state, entries, preliminary)
+    messages = list(dict_msgs[:-1]) + [{"role": "user", "content": prompt}]
+    _emit_chunk("\n\n")
+    parts = []
+    events = _report_llm._call_llm_stream_events(messages, cancellation=cancellation)
+    tokens = (text for kind, text in events if kind == "chunk")
+    for piece in guard_stream(tokens, strip_headings=False, questions=QUESTION_DROP_LIKE):
+        parts.append(piece)
+        _emit_chunk(piece)
+    if _missing_report_issue_entries(state, body + "\n\n" + "".join(parts)):
+        logger.warning("report_coverage_still_missing codes=%s",
+                       [code for _, code in entries])
+    return body + "\n\n" + "".join(parts)
+
+
 def _issue_blocks(state: AssistantState) -> list[str]:
     """每个隐患一段材料，并标出它自己完整不完整、还缺什么。
 
@@ -2492,6 +2596,10 @@ def report(state: AssistantState, config=None) -> dict:
                         decision_missing_keys(state, str(state.get("locked_subcategory") or "")))
             _emit_chunk(tail)
             body += tail
+        body = _append_supplemental_report(
+            state, body, dict_msgs, preliminary=True,
+            cancellation=_cancel_token(config),
+        )
         _warn_empty_talk(state, body)
         _warn_redundancy(state, body)
         coverage = preliminary_coverage(body)
@@ -2510,10 +2618,14 @@ def report(state: AssistantState, config=None) -> dict:
     if prefix:
         buf.append(prefix)
         _emit_chunk(prefix)
-    for piece in guard_stream(tokens, strip_headings=False, questions=question_limiter(0)):
+    for piece in guard_stream(tokens, strip_headings=False, questions=QUESTION_DROP_LIKE):
         buf.append(piece)
         _emit_chunk(piece)
     body = "".join(buf)
+    body = _append_supplemental_report(
+        state, body, dict_msgs, preliminary=False,
+        cancellation=_cancel_token(config),
+    )
     _warn_empty_talk(state, body)
     _warn_redundancy(state, body)
     return _finish_task_draft(

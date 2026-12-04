@@ -69,12 +69,11 @@ def test_two_issues_missing_a_slots_are_asked_in_one_parallel_question():
     cmd = ag.ask_slot_question(state)
     question = cmd.update["clarification_question"]
 
-    assert "消防通道" in question
+    assert question.startswith("还需要分别确认两点：一是消防通道占用方面，")
     assert "长期还是临时" in question
-    assert "危房" in question
-    assert "墙体开裂、整体倾斜、地基沉降" in question
+    assert "二是危房方面，房屋有没有墙体开裂、整体倾斜、地基沉降" in question
+    assert question.count("？") == 2
     assert "请确认我理解得对不对" not in question
-    assert question.count("还想确认") == 1
 
 
 def test_focus_complete_non_focus_missing_is_not_sent_to_search():
@@ -96,6 +95,35 @@ def test_focus_complete_non_focus_missing_is_not_sent_to_search():
     assert out["needs_search"] is False
     assert out["question"] == "房屋有没有墙体开裂、整体倾斜、地基沉降或承重构件变形？"
     assert "请确认" not in out["question"]
+
+
+def test_previous_active_issue_survives_when_planner_omits_it(monkeypatch):
+    state = _multi_state()
+    state["messages"] = [ag.HumanMessage(content="消防通道这次是长期占用")]
+    state["issues"][1]["slots"] = {"occupancy": "有人居住"}
+    state["issues"][1]["missing"] = ["structure"]
+    state["category_slots"]["dangerous_building"] = {"occupancy": "有人居住"}
+    plan = {
+        "ok": True,
+        "intent": "report_hazard",
+        "risk_level": "high",
+        "issues": [{
+            "major_code": "fire",
+            "subcategory_code": "fire_lane_blocked",
+            "slots": {"blocker": "私家车", "persistence": "长期"},
+        }],
+        "categories": ["fire_lane_blocked"],
+        "category_slots": {"fire_lane_blocked": {"blocker": "私家车", "persistence": "长期"}},
+        "question": "",
+        "answer": "",
+        "needs_search": True,
+    }
+    monkeypatch.setattr(ag, "_understand_plan", lambda *a, **k: plan)
+    out = ag.understand(state)
+    assert [issue["subcategory_code"] for issue in out["issues"]] == [
+        "fire_lane_blocked", "dangerous_building"
+    ]
+    assert "dangerous_building_structure" in out["missing"]
 
 
 def test_understand_stop_phrase_with_missing_slot_stays_out_of_search(monkeypatch):

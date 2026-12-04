@@ -23,7 +23,7 @@ remain available only on the Docker network.
 For direct access from the local AI service, configure:
 
 ```text
-MILVUS_HOST=106.53.219.214
+MILVUS_HOST=server.example.com
 MILVUS_PORT=19530
 MILVUS_USER=root
 MILVUS_PASSWORD=the-secret-stored-in-ai-module-dot-env
@@ -32,9 +32,9 @@ MILVUS_PASSWORD=the-secret-stored-in-ai-module-dot-env
 Milvus built-in authorization is enabled and the default root password has been
 rotated. Never commit the real password or place it in shell history.
 
-The Tencent Cloud security group temporarily allows TCP 19530 from `0.0.0.0/0`.
+The cloud security group temporarily allows TCP 19530 from `0.0.0.0/0`.
 This deployment does not yet use TLS, so replace that rule with
-`125.79.183.235/32` when the client egress address is stable. Never expose TCP
+`server.example.com/32` when the client egress address is stable. Never expose TCP
 9091, 2379, 2380, 9000, or 9001.
 
 For private administration or recovery, an SSH tunnel remains available:
@@ -90,7 +90,7 @@ The source-to-collection mapping is:
 After synchronization and live retrieval tests pass, set:
 
 ```text
-MILVUS_HOST=106.53.219.214
+MILVUS_HOST=server.example.com
 MILVUS_PORT=19530
 MILVUS_USER=root
 MILVUS_PASSWORD=the-secret-stored-in-ai-module-dot-env
@@ -141,3 +141,4 @@ docker compose logs --tail 100 standalone
 
 Do not use `docker compose down -v` during normal operation. It deletes the named
 etcd, MinIO, and Milvus volumes.
+

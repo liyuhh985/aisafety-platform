@@ -19,7 +19,7 @@
      - 加载 SDK 前先**预检矢量样式接口**（fetch `custyle.amap.com/.../getMergedStyleData`：返回 JSON 错误或超时视为不可用）：
        可用 → 保持 WebGL；不可用 → `window.forbidenWebGL = true` 降级为 DOM 栅格方案。
      - `index.html` **不再全局强制** `forbidenWebGL`；由 `MapPage.vue` 按预检结果决定。
-   - **前提**：高德 Key 已在控制台配置域名白名单（`106.53.219.214`、`safety.onlyliyuu.online`、`onlyliyuu.online`、`www.onlyliyuu.online`）。缺白名单时矢量接口返回 `INVALID_USER_DOMAIN`，自动走栅格兜底。
+   - **前提**：高德 Key 已在控制台配置域名白名单（`server.example.com`、`your-domain.example`、`your-domain.example`、`your-domain.example`）。缺白名单时矢量接口返回 `INVALID_USER_DOMAIN`，自动走栅格兜底。
    - **栅格兜底形态**（预检失败时）：
      - 清新全彩 = 彩色路网瓦片 `wprd` + `style=8`；极简浅白 = 原生浅色瓦片 `webrd` + `style=7`；深黑科技 = 彩色瓦片 + 滤镜 `invert(1) hue-rotate(180deg) brightness(0.92) contrast(1.05)`；
      - 切到/离开浅白时 `mapInstance.add/remove(TileLayer)` 更换瓦片源；首屏无瓦片时 `map.resize()` 自动重试；`visibilitychange` 回前台再 nudge 一次。
@@ -110,7 +110,7 @@ export function matchHazardFilter(taskType, filterMajor) {
 - 通过真实建单链路创建多隐患工单 **#HAZ-10758**：经由与 AI 助手建单相同的入口
   `enqueue_hazard_create`（直接给定 `categoryList`，不经过 LLM 抽取）→ outbox → RabbitMQ → Java 消费，
   request 状态 `SUCCESS`，落库 `hazard_types = municipal/manhole_damage,fire/fire_equipment_fault`。
-- 浏览器实测（`http://106.53.219.214:8081`）：
+- 浏览器实测（`http://server.example.com:8081`）：
   1. `/hazard`：卡片并排显示「市政设施 · 井盖缺失/破损」与「消防安全 · 消防设施故障」，无 `+N` 角标；
      筛「市政设施」「消防安全」均可命中，筛「建筑安全」不误命中；页面无「细分类型」筛选行。
   2. `/hazard/10758`：详情页两个类别同级并排，无 `↳`、无主副颜色区分。

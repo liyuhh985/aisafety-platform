@@ -37,8 +37,73 @@ def _capture_prompt(monkeypatch, state):
 
     monkeypatch.setattr(ag._report_llm, "_call_llm_stream_events", fake_stream)
     monkeypatch.setattr(ag, "get_stream_writer", lambda: None)
+    monkeypatch.setattr(
+        ag, "_append_supplemental_report",
+        lambda state, body, dict_msgs, preliminary, cancellation: body,
+    )
     ag.report(state)
     return captured["prompt"]
+
+
+def _multi_issue_state():
+    return _state(
+        issues=[
+            {"major_code": "fire", "subcategory_code": "ebike_hazard",
+             "slots": {"hazard_mode": "楼梯间飞线充电", "charging_state": "正在充电"},
+             "missing": []},
+            {"major_code": "fire", "subcategory_code": "fire_lane_blocked",
+             "slots": {"blocker": "飞线横跨楼梯口", "persistence": "长期"},
+             "missing": []},
+        ],
+        categories=["ebike_hazard", "fire_lane_blocked"],
+        category_results={
+            "ebike_hazard": {"regulation": "高层民用建筑消防安全管理规定第37条", "case": "南京案例"},
+            "fire_lane_blocked": {"regulation": "消防法第28条", "case": "萍乡案例"},
+        },
+    )
+
+
+def test_missing_issue_entries_are_detected_without_raw_material_append():
+    state = _multi_issue_state()
+    body = "### 隐患2：消防通道占用\n\n现场事实和法规分析。"
+    entries = ag._missing_report_issue_entries(state, body)
+    assert [(index, issue["subcategory_code"]) for index, issue in entries] == [
+        (1, "ebike_hazard")
+    ]
+
+
+def test_supplement_prompt_requests_natural_language_and_no_questions():
+    state = _multi_issue_state()
+    entries = ag._missing_report_issue_entries(
+        state, "### 隐患2：消防通道占用\n\n现场事实。"
+    )
+    prompt = ag._supplemental_report_prompt(state, entries, preliminary=False)
+    assert "请只补写" in prompt
+    assert "电动自行车违规停放/充电" in prompt
+    assert "不要输出内部方括号标签" in prompt
+    assert "不要提问" in prompt
+
+
+def test_report_requests_a_natural_language_supplement_for_missing_issue(monkeypatch):
+    state = _multi_issue_state()
+    responses = iter([
+        "### 隐患2：消防通道占用\n\n现场事实和法规分析。",
+        "### 隐患1：电动自行车违规停放/充电\n\n现场事实和法规分析。",
+    ])
+    calls = []
+
+    def fake_stream(messages, cancellation=None):
+        calls.append(messages[-1]["content"])
+        yield ("chunk", next(responses))
+
+    monkeypatch.setattr(ag._report_llm, "_call_llm_stream_events", fake_stream)
+    monkeypatch.setattr(ag, "get_stream_writer", lambda: None)
+    monkeypatch.setattr(ag, "can_offer_task_creation", lambda _state: False)
+    update = ag.report(state)
+    assert len(calls) == 2
+    assert "请只补写" in calls[1]
+    assert "### 隐患1：电动自行车违规停放/充电" in update["draft_report"]
+    assert "### 隐患2：消防通道占用" in update["draft_report"]
 
 
 def _block(prompt):

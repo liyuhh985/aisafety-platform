@@ -1,0 +1,309 @@
+@import "tailwindcss";
+
+@theme {
+  --color-light-bg: #ffffff;
+  --color-light-surface: #ffffff;
+  --color-light-border: rgba(226, 232, 240, 0.85);
+  --color-primary-blue: #1a73e8;
+  --color-primary-hover: #1557b0;
+  --color-text-main: #0f172a;
+  --color-text-muted: #475569;
+  --color-text-light: #94a3b8;
+}
+
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 100%;
+  max-width: 100vw;
+  min-height: 100vh;
+  overflow-x: hidden !important;
+  position: relative;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "Google Sans Flex", "Google Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+#app, #app-root {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100vh;
+  overflow-x: hidden !important;
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+}
+
+/* 页面背景：纯色浅灰底，固定视口，无动画 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-color: #f8fafc;
+}
+
+/* 优雅细滚动条 */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+/* 缓动曲线 */
+:root {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 白底卡片：细边框 + 轻阴影，不使用渐变或发光 */
+.glass-card, .light-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.glass-card-hover {
+  cursor: pointer;
+}
+.glass-card-hover:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+/* 按钮：纯色填充，无渐变、无发光阴影 */
+.btn-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 18px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.btn-pill:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+.btn-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-pill-primary {
+  background: #1a73e8;
+  color: #ffffff;
+  border: 1px solid #1a73e8;
+}
+.btn-pill-primary:hover:not(:disabled) {
+  background: #1557b0;
+  border-color: #1557b0;
+}
+.btn-pill-primary:active:not(:disabled) {
+  background: #114a96;
+}
+
+.btn-pill-secondary {
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+.btn-pill-secondary:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+.btn-pill-secondary:active:not(:disabled) {
+  background: #f1f5f9;
+}
+
+/* 兼容类名：与主按钮保持一致的纯色样式 */
+.btn-glow {
+  background: #1a73e8;
+  color: #ffffff;
+  border: 1px solid #1a73e8;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+.btn-glow:hover {
+  background: #1557b0;
+  border-color: #1557b0;
+}
+.btn-glow:active {
+  background: #114a96;
+}
+/* 等宽数字 */
+.tabular-nums, .num-font {
+  font-family: "Geist Mono", "Google Sans Code", "JetBrains Mono", Consolas, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 严重程度标签 */
+.sev-high, .sev-高 {
+  background: #fff1f2 !important;
+  color: #e11d48 !important;
+  border: 1px solid #ffe4e6 !important;
+}
+.sev-medium, .sev-中 {
+  background: #fff7ed !important;
+  color: #ea580c !important;
+  border: 1px solid #ffedd5 !important;
+}
+.sev-low, .sev-低 {
+  background: #f0fdf4 !important;
+  color: #059669 !important;
+  border: 1px solid #dcfce7 !important;
+}
+
+/* 在线呼吸指示灯 */
+.status-indicator-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: #16a34a;
+  box-shadow: 0 0 6px rgba(22, 163, 74, 0.4);
+  display: inline-block;
+  animation: pulse-dot 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.85); }
+}
+
+/* 镜头光学瞬间聚焦动效 (Blur-to-Clear 精致微聚焦：首屏 0.35s, 5px -> 0) */
+@keyframes lensFocusIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.animate-hero-appear,
+.animate-lens-focus {
+  animation: lensFocusIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform, filter;
+}
+
+/* 操作示范区角色/步骤切换微聚焦动效 (0.22s, 3px -> 0 超轻微快速扫描) */
+@keyframes scanFocusFade {
+  from {
+    opacity: 0.4;
+    transform: translateY(4px);
+    filter: blur(2.5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.scan-focus-enter-active {
+  animation: scanFocusFade 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.scan-focus-leave-active {
+  transition: opacity 0.1s ease, filter 0.1s ease;
+  opacity: 0;
+  filter: blur(2px);
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.4s var(--ease-spring) both;
+}
+
+.delay-1 { animation-delay: 0.06s; }
+.delay-2 { animation-delay: 0.12s; }
+.delay-3 { animation-delay: 0.18s; }
+.delay-4 { animation-delay: 0.24s; }
+
+/* 移动端平滑横向滚动与隐藏滚动条 */
+.touch-scroll-x {
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+  white-space: nowrap;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 触控友好标准（最小触控尺寸 40px+） */
+.touch-target {
+  min-height: 40px;
+  min-width: 40px;
+}
+
+/* 移动端安全区底部吸附工具类 */
+.safe-bottom-fixed {
+  position: fixed;
+  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  right: 0;
+  z-index: 900;
+}
+
+/* 桌面高分屏绝对适配保障：有精细指针时，全局屏蔽移动端专用底栏与遮挡浮层 */
+@media (hover: hover) and (pointer: fine) {
+  .bottom-nav-bar,
+  .safe-bottom-fixed-mobile-only {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+}

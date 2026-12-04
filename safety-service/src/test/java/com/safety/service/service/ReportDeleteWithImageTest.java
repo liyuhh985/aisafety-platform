@@ -47,7 +47,7 @@ class ReportDeleteWithImageTest {
     private static final String BUCKET = "safety-images";
     private static final String OBJECT_KEY = "abc123.png";
     private static final String IMAGE_URL =
-            "http://106.53.219.214:9100/safety-images/abc123.png";
+            "http://127.0.0.1:9100/safety-images/abc123.png";
 
     @Mock
     private HazardReportMapper mapper;
@@ -226,5 +226,6 @@ class ReportDeleteWithImageTest {
         return exception;
     }
 }
+
 
 

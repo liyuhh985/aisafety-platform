@@ -17,10 +17,10 @@
 
 ## 边界单测
 
-文件：`.frontend-work/test/hazardPoll.test.mjs`（前端源码副本内，Node 直接跑）
+文件：`frontend/tests/hazardPoll.test.mjs`（Node 直接运行）
 
 ```bash
-node .frontend-work/test/hazardPoll.test.mjs
+cd frontend && node tests/hazardPoll.test.mjs
 ```
 
 覆盖：0、9.9s、9.999s、10s、59.999s、60s、9m59s、距上限 1ms、10m、超 10m、负数、undefined，
@@ -28,7 +28,7 @@ node .frontend-work/test/hazardPoll.test.mjs
 
 ## 浏览器 E2E
 
-脚本：服务器 `/home/ubuntu/e2e/polling-e2e.mjs`（Playwright + Chromium 1223）。
+脚本：服务器 `/opt/aisafety/e2e/polling-e2e.mjs`（Playwright + Chromium 1223）。
 拦截 `/api/**`，不依赖真实登录与真实工单；状态接口先返回 PENDING，再切 SUCCESS。
 
 实测输出（2026-11-08）：
@@ -47,6 +47,5 @@ E2E PASS
 
 ## 备注
 
-- 前端源码不在本仓库，改动落在服务器 `/home/ubuntu/aisafety-platform-frontend`；
-  本地副本在 `.frontend-work/`（已 gitignore）。
+- 前端源码位于本仓库 `frontend/`，轮询边界测试位于 `frontend/tests/hazardPoll.test.mjs`。
 - Playwright 安装的 1254 版本下载较慢；实际用 `executablePath` 指向已有的 1223 Chromium 即可运行。

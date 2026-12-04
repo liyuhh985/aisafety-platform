@@ -300,16 +300,16 @@ def _slot(prefix: str, default: ModelSlot) -> ModelSlot:
 
 # 文本、小模型、视觉默认使用 OpenDesign deepseek-v4.1-flash；LLM_* 槽位配置仍可覆盖。
 _DEFAULT_BASE = (
-    os.getenv("DEEPSEEK_BASE_URL") or PRIMARY_LLM_BASE_URL
-    or FALLBACK_LLM_BASE_URL or MIMO_BASE_URL
+    OPENDESIGN_BASE_URL or PRIMARY_LLM_BASE_URL
+    or FALLBACK_LLM_BASE_URL or os.getenv("DEEPSEEK_BASE_URL") or MIMO_BASE_URL
 ).strip()
 _DEFAULT_KEY = (
-    os.getenv("DEEPSEEK_API_KEY") or PRIMARY_LLM_API_KEY
-    or FALLBACK_LLM_API_KEY or MIMO_API_KEY
+    OPENDESIGN_API_KEY or PRIMARY_LLM_API_KEY
+    or FALLBACK_LLM_API_KEY or os.getenv("DEEPSEEK_API_KEY") or MIMO_API_KEY
 ).strip()
 _DEFAULT_MODEL = (
-    os.getenv("DEEPSEEK_MODEL") or PRIMARY_LLM_MODEL
-    or FALLBACK_LLM_MODEL or MIMO_MODEL
+    OPENDESIGN_VISION_MODEL or PRIMARY_LLM_MODEL
+    or FALLBACK_LLM_MODEL or os.getenv("DEEPSEEK_MODEL") or MIMO_MODEL
 ).strip()
 _DEFAULT_EFFORT = (
     os.getenv("DEEPSEEK_EFFORT") or PRIMARY_LLM_EFFORT
@@ -329,7 +329,7 @@ SMALL_MODEL = _slot("LLM_SMALL", TEXT_MODEL)
 VISION_MODEL = _slot("LLM_VISION", TEXT_MODEL)
 
 # ===== 会话与 LangGraph Checkpoint 后端（多 worker 支持，Task 7）=====
-# 见 docs/superpowers/plans/2026-10-10-ai-hazard-mq-hardening.md
+# 见 私有历史设计文档
 # memory：进程内，只在本地开发/单 worker 用（默认，行为和改造前完全一致）；
 # redis ：跨进程共享，多 worker / 多副本部署必须切到这个。
 SESSION_BACKEND = os.getenv("SESSION_BACKEND", "memory").strip().lower()
