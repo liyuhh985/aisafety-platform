@@ -1,0 +1,22 @@
+name: Docs Link Check
+on:
+  push:
+    branches: ["main", "codex/**"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  docs-link-check:
+    name: Docs Link Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Markdown links
+        run: node scripts/check-docs-links.mjs

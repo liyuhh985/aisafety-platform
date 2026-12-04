@@ -58,7 +58,7 @@
 - 旧 fixture 与当前 slot schema 有 17/32 key 不一致，但 schema键场景已正确生成检索串；
 - rerank 可以作为后续受控实验，但必须比较 MRR、Top-1 改善、P95 延迟和成本；当前尚未接入。
 
-证据：[2026-11-29 检索基线复测](../evidence/2026-11-29-retrieval-baseline-refresh.md)。
+证据：[2026-11-29 检索基线复测](../evidence/2026-11-26-retrieval-baseline-refresh.md)。
 
 ## 4. 建单链路压测
 

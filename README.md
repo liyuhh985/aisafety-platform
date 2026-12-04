@@ -1,5 +1,8 @@
 # 城市安全隐患智能分析平台
 
+[![CI](https://github.com/liyuhh985/aisafety-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/liyuhh985/aisafety-platform/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 一个面向城市安全隐患上报、智能分析与工单流转的全栈项目。系统由 Java 业务后端、Python AI 服务、流式对话、检索增强生成（RAG）、异步消息建单和角色化隐患工单闭环组成。
 
 > 本仓库用于代码展示与技术交流，已移除生产环境地址、真实凭据、评测原始样本和开发过程归档。
@@ -89,6 +92,7 @@ docs/              架构、接口契约、部署和评测说明
 - JDK 21
 - Maven 3.9+
 - Python 3.11+
+- Node.js 22+
 - MySQL 8
 - Redis
 - RabbitMQ
@@ -114,7 +118,7 @@ cp frontend/.env.example frontend/.env
 ### 3. 构建并启动 Java 后端
 
 ```bash
-mvn clean package
+./mvnw clean package
 java -jar safety-web/target/safety-web-1.0.0-SNAPSHOT.jar
 ```
 
@@ -152,7 +156,7 @@ npm run dev
 ### 6. 运行测试与构建
 
 ```bash
-mvn test
+./mvnw test
 cd ai-module && python -m pytest
 cd ../frontend && npm test
 npm run build
@@ -192,11 +196,11 @@ npm run build
 ## 文档
 
 - [项目总览](docs/current/project-overview.md)
-- [总体架构](docs/current/architecture.md)
+- [总体架构与运行拓扑](docs/current/project-overview.md)
 - [Agent 编排](docs/current/agent-orchestration.md)
-- [AI 助手 SSE 契约](docs/current/ai-assistant-sse-contract.md)
-- [AI 建任务 MQ 契约](docs/current/ai-hazard-create-mq.md)
-- [隐患生命周期](docs/current/hazard-lifecycle.md)
+- [AI 助手 SSE 与前端契约](docs/current/api-streaming-and-frontend.md)
+- [AI 建任务可靠性与一致性](docs/current/reliability-and-consistency.md)
+- [隐患生命周期与文件安全](docs/current/security-files-lifecycle.md)
 - [前端说明](frontend/README.md)
 - [部署说明](docs/deployment/safety-platform-deployment.md)
 - [评测与压测摘要](docs/evidence/README.md)
@@ -206,5 +210,5 @@ npm run build
 - 这是持续迭代的工程项目，不是生产级商业系统。
 - 前端地图功能需要自行配置高德地图 Key 和安全密钥。
 - 外部模型和地图能力需要自行配置有效凭据。
-- 当前未包含 CI/CD 工作流，部署采用文档化 Runbook。
+- CI 覆盖 Java、Python、Frontend 和 Docs；部署仍采用文档化 Runbook。
 - AI 输出仍需要人工复核，系统不会自动批准或跳过建单确认。
