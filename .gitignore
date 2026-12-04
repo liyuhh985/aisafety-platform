@@ -121,6 +121,19 @@ ai-module/db/question_source.txt
 # 个人简历/面试材料
 /output/
 
+# v2 视觉审核的生成型表格/预览与本地临时工作区
+ai-module/eval/vision/v2/review_previews/
+ai-module/eval/vision/v2/review_sheets/
+ai-module/eval/vision/v2/*.pending_backup.*
+ai-module/scratch/
+/tmp/
+
+# 误创建的空文件（不是项目内容）
+/用途：*
+/只有降低*
+/状态：current
+/最后核对：2026-11-07
+
 # v3 视觉评测原始图片与本地审核产物（体积 >500MB，不入库）
 ai-module/eval/vision/v3/candidates_raw/
 ai-module/eval/vision/v3/frozen_images/

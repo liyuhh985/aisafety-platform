@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """AI 建任务 MQ + Outbox（Python 生产侧）。
 
-三块职责，设计见 docs/current/ai-hazard-create-mq.md：
+三块职责，设计见 docs/current/reliability-and-consistency.md：
 
   1. enqueue_hazard_create()  用户确认后，**事务内**写 request + outbox，再返回 accepted
   2. get_request_status()     前端轮询

@@ -184,7 +184,7 @@ ssh -o BatchMode=yes deploy@server.example.com '
 
 ## 5. 部署 RabbitMQ 与 AI 建任务 worker
 
-> 建单链路契约见 `docs/current/ai-hazard-create-mq.md`；本节只讲「怎么部署 / 启停 / 回滚」。
+> 建单链路契约见 `docs/current/reliability-and-consistency.md`；本节只讲「怎么部署 / 启停 / 回滚」。
 
 ### 5.1 RabbitMQ（broker）
 

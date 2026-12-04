@@ -115,7 +115,7 @@ def generate_error_markdown(frozen: dict, baseline: dict, final: dict) -> str:
         "",
         "- 错误桶用于定位模型行为，不代表标签一定正确。",
         "- 由于评估集本身是模型共识伪标签，错误分析只能作为诊断证据。",
-        "- 低置信度样本应进入人工复核，不应自动形成正式工单。",
+        "- 低 / 中 / 无效置信度在离线评估中计入 review_required；当前产品未接独立人工复核队列，正式工单仍由用户确认和代码闸门控制。",
     ]
     return "\n".join(lines) + "\n"
 
