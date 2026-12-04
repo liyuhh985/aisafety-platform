@@ -22,11 +22,15 @@
 - 2026-12-03 锁/事务边界修复完成：`HazardServiceImpl.create/createAi` 使用 Redisson Watchdog，并用独立 `REQUIRES_NEW` 事务执行建单；分支 `codex/hazard-lock-transaction-boundary` 最终 `2f9bfb4`，本地 `192` 单测通过，GitHub Actions Run `#47140569146` 为 `192` Java 单测 + `12` 真容器 IT + Python `1158 passed` 全绿；完成报告：`.workflow/evidence/2026-12-03-hazard-lock-transaction-boundary-report.md`。
 - 2026-12-04 周五完整模拟完成：综合 84；自我介绍 82、项目 78、技术 82、AI/RAG 82、LeetCode 56 95。四个弱项留待 12-05 短复测。
 - 2026-12-04 仓库清理完成：4 条未合并线已推送 archive tag 并删除活动分支；19 条已合并本地 feature 和全部远端 feature 已删除；10 个工作树缩减到 2 个；原主工作树 29 项内容已备份并切回最新 main。证据：`.workflow/evidence/2026-12-04-branch-cleanup.md`。
+- 2026-12-04 功能分离历史完成：PR #14 的 35 个 commit 重建为 12 个独立功能/文档 merge，候选 tree 与旧 main 完全一致；旧 main 保存在 `archive/main-before-feature-split-2026-12-04`，main CI Run `47322986435` 全绿。
+- 2026-12-04 GitHub 治理完成：MIT License、SECURITY、CONTRIBUTING、CODE_OF_CONDUCT、PR/Issue 模板、Dependabot、Topics 和 main protection 已配置。Community health 从 28% 提升到 85%。
+- 2026-12-04 安全告警清零：前端 6 个安全告警已通过 lockfile 修复；Dependabot open alerts 为 0。
+- 2026-12-04 CI 可复现完成：Maven Wrapper 3.9.9、Python 3.11 lock、Node 22、Frontend Build & Test、Docs Link Check、workflow 权限/并发/timeout 已落地；PR #46 四项 checks 全绿。
+- 2026-12-04 首次发布完成：`v0.1.0` annotated tag 和 GitHub Release 已创建，指向 `8178a7e`；release URL：https://github.com/liyuhh985/aisafety-platform/releases/tag/v0.1.0。
 
 ## 正在处理
 
-- 仓库一次性优化：A 文档迁移和 B 分支清理已完成；正在执行 C 影子历史重建。
-- 无待合并业务实现项；`main` 已包含 BM25、Provider Resilience、TraceId、建单链路修复和锁/事务边界修复。
+- 无。仓库一次性优化 A-G 已完成并发布 `v0.1.0`。
 
 ## 阻塞
 
@@ -35,17 +39,18 @@
 ## 待验证
 
 - 下一次全新会话能否只凭工作流台账恢复学习状态，并避免无理由重复旧主题。
-- Work Package A 本地整体测试通过：Java 192 单测、Python `1190 passed, 3 skipped`、前端 23 测试与 build 全绿；GitHub Actions Run `47308991083` 的 Java Testcontainers IT 与 Python CI 均通过。
 - 2026-12-04 周五模拟集中完成 `TraceId`、`Testcontainers/CI`、`Provider Resilience`、`P2 模型推理认知` 与 `2A 锁/事务修复` 的 90 秒脱稿串联。
 - BM25 集成后因本机 MySQL 不可用未重跑检索指标；历史评估保留但不得冒充为本次复测。`_lifespan` 预热 warning 尚无自动化断言。
 - （范围外新发现待办）`FileAssetService.register(...)` 未对实体设置 `visibility` 默认值，在无列默认值的 `tb_file_asset`（`NOT NULL`）上直接调用会触发 SQL 约束异常；需另开契约评估补充默认 `VISIBILITY_AUTHENTICATED`。
+- Testcontainers `HazardCreateFaultInjectionIT.f2` 曾出现一次 MQ 时序波动；同提交另一条 Java run 和失败 job 重跑均通过，后续继续观察稳定性。
 
 ## 下一步
 
-- 按总计划继续执行 Work Package C-G：影子历史拆分、GitHub 治理、CI、文档和 release。
+- 维护 `v0.1.0`；后续任务从 `origin/main` 拉分支，合并后删除分支和工作树。
 - MIMO 额度恢复后，用一条受控请求验证 OpenDesign → MIMO 真实 Failover；在此之前不消耗真实额度。
 - BM25 已合入 `main`；后续仅在数据库可用时补跑真实检索评估，并观察索引 TTL、预热告警和运行指标。
 - 学习 `2B`（Prompt Injection 多层防线 + RAG 忠实度 Faithfulness 评测框架，可补进 Lab）并扩展 `tb_resource_cleanup_outbox` 的 F4 用例。
+- 单独评估 `FileAssetService.visibility` 默认值和 `HazardCreateFaultInjectionIT.f2` 稳定性。
 
 ## 前端去“AI 感”优化（2026-11-30）
 
