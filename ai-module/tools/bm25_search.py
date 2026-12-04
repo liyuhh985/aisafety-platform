@@ -11,8 +11,25 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable
 
-import jieba
-from rank_bm25 import BM25Plus
+_BM25_IMPORT_ERROR: ImportError | None = None
+try:
+    import jieba
+    from rank_bm25 import BM25Plus
+except ImportError as exc:
+    jieba = None
+    BM25Plus = None
+    _BM25_IMPORT_ERROR = exc
+
+
+class BM25Unavailable(RuntimeError):
+    """Optional BM25 dependencies are unavailable; callers must degrade."""
+
+
+def _ensure_bm25_available() -> None:
+    if _BM25_IMPORT_ERROR is not None or jieba is None or BM25Plus is None:
+        missing = getattr(_BM25_IMPORT_ERROR, "name", None) or "jieba/rank_bm25"
+        raise BM25Unavailable(f"BM25 dependency unavailable: {missing}") from _BM25_IMPORT_ERROR
+
 
 from config import BM25_CATEGORY_BONUS, BM25_INDEX_TTL_SECONDS, BM25_MIN_MATCH_RATIO
 from core.cancellation import CancellationToken, StreamCancelled
@@ -59,6 +76,7 @@ BM25_TABLE_SPECS: dict[str, BM25TableSpec] = {
 @lru_cache(maxsize=20000)
 def tokenize(text: object) -> tuple[str, ...]:
     """Tokenize Chinese with jieba search mode and remove low-signal terms."""
+    _ensure_bm25_available()
     value = str(text or "").strip().lower()
     if not value:
         return ()
@@ -163,6 +181,7 @@ class BM25IndexStore:
         spec = BM25_TABLE_SPECS.get(table)
         if spec is None:
             raise ValueError(f"Unsupported retrieval table: {table}")
+        _ensure_bm25_available()
         now = self._clock()
         with self._lock:
             cached = self._snapshots.get(table)
