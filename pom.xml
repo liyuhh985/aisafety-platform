@@ -30,7 +30,7 @@
         <mybatis-plus.version>3.5.7</mybatis-plus.version>
         <jjwt.version>0.12.6</jjwt.version>
         <hutool.version>5.8.34</hutool.version>
-        <minio.version>8.6.0</minio.version>
+        <minio.version>9.0.4</minio.version>
         <caffeine.version>3.1.8</caffeine.version>
         <redisson.version>3.34.0</redisson.version>
         <testcontainers.version>1.21.4</testcontainers.version>
