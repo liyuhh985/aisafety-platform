@@ -30,7 +30,7 @@
 | Provider Resilience 定向测试 | `48 passed`，退出码 0 | 本地执行 |
 | 全量离线回归 | `1164 passed, 3 skipped, 6 subtests passed`，退出码 0 | 本地执行 |
 | 缺失依赖导入测试 | 屏蔽 `jieba`/`rank_bm25` 后 `import server` 成功；BM25 调用抛 `BM25Unavailable` | `tests/test_bm25_search.py` |
-| 真实 CI | Java 单测、12 项 Testcontainers IT、Python 全量回归全部通过 | GitHub Actions Run `47277823854` |
+| 真实 CI | Java 单测、12 项 Testcontainers IT、Python 全量回归全部通过 | GitHub Actions Runs `47277823854` / `47278917943` |
 | 检索评估 | 本地 `127.0.0.1:3306` MySQL 连接拒绝，未重跑指标；未冒充通过 | `.workflow/evidence/2026-12-04-bm25-eval-not-run.log` |
 | 差异检查 | `git diff --check 2f9bfb4..eb8be2a` 退出码 0 | 本分支 |
 
