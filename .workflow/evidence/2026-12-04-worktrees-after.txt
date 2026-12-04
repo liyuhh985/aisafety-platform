@@ -1,0 +1,8 @@
+worktree E:/java/newProject
+HEAD 2131d786a7933619bf206235f37536f661e10bed
+branch refs/heads/main
+
+worktree E:/java/newProject-worktrees/repo-optimization-plan
+HEAD 2131d786a7933619bf206235f37536f661e10bed
+branch refs/heads/codex/chore-repo-cleanup
+
