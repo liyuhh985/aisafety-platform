@@ -258,6 +258,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { clearAnalysisState, readAnalysisState } from '../utils/analysis-session.js'
+import request, { authorizedFetch } from '../utils/request.js'
 import SecureImage from '../components/SecureImage.vue'
 
 const router = useRouter()
@@ -401,15 +402,11 @@ async function startAnalysis() {
     statusMessage.value = '正在上传图片并校验文件...'
     const uploadForm = new FormData()
     uploadForm.append('file', selectedFile.value)
-    const uploadRes = await fetch('/api/upload/image', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
-      body: uploadForm,
+    const uploadJson = await request.post('/api/upload/image', uploadForm, {
       signal: abortController.signal,
     })
-    const uploadJson = await uploadRes.json().catch(() => ({}))
-    if (!uploadRes.ok || uploadJson.code !== 200 || !uploadJson.data?.fileId) {
-      throw new Error(uploadJson.message || `图片上传失败 (${uploadRes.status})`)
+    if (!uploadJson || uploadJson.code !== 200 || !uploadJson.data?.fileId) {
+      throw new Error(uploadJson?.message || '图片上传失败')
     }
     uploadedFileId.value = uploadJson.data.fileId
     uploadedImageUrl.value = uploadJson.data.url || ''
@@ -418,17 +415,15 @@ async function startAnalysis() {
     statusMessage.value = '图片已保存，正在连接多模态研判管线...'
     const formData = new FormData()
     formData.append('file', selectedFile.value)
-    const headers = { 'Authorization': `Bearer ${token}` }
 
-    const response = await fetch('/api/ai/analyze/stream', {
+    const response = await authorizedFetch('/api/ai/analyze/stream', {
       method: 'POST',
-      headers,
       body: formData,
       signal: abortController.signal,
     })
 
     if (!response.ok) {
-      throw new Error(`服务器响应异常 (${response.status})`)
+      throw new Error(response.status === 401 ? '登录状态已失效，请重新登录' : `服务器响应异常 (${response.status})`)
     }
 
     const reader = response.body.getReader()
@@ -523,31 +518,13 @@ async function saveToHistory() {
   }
 
   try {
-    const res = await fetch('/api/report', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-      },
-      body: JSON.stringify(payload),
-    })
-
-    if (!res.ok) {
-      if (res.status === 401) {
-        alert('登录态已失效，请重新登录')
-        router.push('/login')
-        return
-      }
-      throw new Error(`保存失败 (${res.status})`)
-    }
-
-    const json = await res.json()
-    if (json.code === 200) {
+    const json = await request.post('/api/report', payload)
+    if (json && json.code === 200) {
       saved.value = true
       saveReportId.value = json.data?.id
       alert('研判报告已成功归档至数据库')
     } else {
-      alert(json.message || '保存失败')
+      alert(json?.message || '保存失败')
     }
   } catch (e) {
     console.error('保存报告失败', e)

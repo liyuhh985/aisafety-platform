@@ -136,6 +136,7 @@ import SecureImage from '../components/SecureImage.vue'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { normalizeReport } from '../utils/report.js'
+import request from '../utils/request.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -174,24 +175,17 @@ async function fetchReport() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const response = await fetch('/api/report/' + encodeURIComponent(route.params.id), {
-      headers: { 'Authorization': 'Bearer ' + token },
-    })
-    const json = await response.json().catch(() => ({}))
-    if (response.status === 401) {
-      redirectToLogin()
-      return
-    }
-    if (response.status === 404) {
-      errorMessage.value = '报告档案不存在或已删除'
-      return
-    }
-    if (!response.ok || json.code !== 200 || !json.data) {
-      throw new Error(json.message || ('报告加载失败（' + response.status + '）'))
+    const json = await request.get('/api/report/' + encodeURIComponent(route.params.id))
+    if (!json || json.code !== 200 || !json.data) {
+      throw new Error(json?.message || '报告加载失败')
     }
     report.value = normalizeReport(json.data)
   } catch (error) {
     console.error('获取报告详情失败', error)
+    if (error.status === 404) {
+      errorMessage.value = '报告档案不存在或已删除'
+      return
+    }
     errorMessage.value = error.message || '报告加载失败，请检查网络后重试'
   } finally {
     loading.value = false

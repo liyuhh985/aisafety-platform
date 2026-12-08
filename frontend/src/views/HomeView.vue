@@ -535,13 +535,14 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, onMounted, onActivated, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import SecureImage from '../components/SecureImage.vue'
 import InputGuideShowcase from '../components/InputGuideShowcase.vue'
 import AddressPicker from '../components/AddressPicker.vue'
 import { HAZARD_TAXONOMY, resolveHazard } from '../constants/hazardTaxonomy.js'
 import { getHazardRequestStatus } from '../api/hazard.js'
+import request, { authorizedFetch } from '../utils/request.js'
 import { HAZARD_POLL_MAX_MS, nextHazardPollDelay } from '../utils/hazardPoll.js'
 import { buildTaskInterruptReply, canSubmitTask } from '../utils/address-confirmation.mjs'
 
@@ -550,6 +551,8 @@ const router = useRouter()
 const isLoggedIn = ref(!!localStorage.getItem('token'))
 const nickname = ref(localStorage.getItem('nickname') || '专员')
 const userRole = ref(localStorage.getItem('role') || '0')
+let activeTokenSnapshot = localStorage.getItem('token') || ''
+let activeUserIdSnapshot = localStorage.getItem('userId') || ''
 const hazardNavText = computed(() => {
   if (userRole.value === '1') return '调度指挥'
   if (userRole.value === '2') return '工单处置'
@@ -1013,6 +1016,7 @@ function restorePendingHazardPolling() {
     })
     return
   }
+  if (hazardPollingStates.has(requestId)) return
 
   let msg = null
   for (let i = messages.value.length - 1; i >= 0; i--) {
@@ -1034,13 +1038,13 @@ async function clearChat() {
   const token = localStorage.getItem('token')
   if (token && oldSessionId) {
     try {
-      const response = await fetch(`/api/ai/session?sessionId=${encodeURIComponent(oldSessionId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (!response.ok) console.warn('服务端会话清理返回 ' + response.status + '，旧会话将不再复用')
+      await request.delete(`/api/ai/session?sessionId=${encodeURIComponent(oldSessionId)}`)
     } catch (error) {
-      console.warn('服务端会话清理失败，将改用新会话', error)
+      if (error?.status) {
+        console.warn('服务端会话清理返回 ' + error.status + '，旧会话将不再复用')
+      } else {
+        console.warn('服务端会话清理失败，将改用新会话', error)
+      }
     }
   }
   messages.value = []
@@ -1048,6 +1052,45 @@ async function clearChat() {
   sessionStorage.removeItem('home_chat_messages')
   localStorage.removeItem('assistantSessionId')
   sessionId = ''
+}
+
+function syncAuthState() {
+  const nextToken = localStorage.getItem('token') || ''
+  const nextUserId = localStorage.getItem('userId') || ''
+  const nextNickname = localStorage.getItem('nickname') || '专员'
+  const nextRole = localStorage.getItem('role') || '0'
+
+  const accountChanged =
+    (activeTokenSnapshot && !nextToken) ||
+    (activeUserIdSnapshot && nextUserId && activeUserIdSnapshot !== nextUserId)
+
+  if (accountChanged) {
+    stopAllHazardPolling()
+    chatAbortController?.abort()
+    messages.value = []
+    activeLock.value = { major: '', subcategory: '', title: '' }
+    selectedMajorCode.value = ''
+    showMajorDropdown.value = false
+    sessionId = ''
+    localStorage.removeItem('assistantSessionId')
+    sessionStorage.removeItem('home_chat_messages')
+  }
+
+  activeTokenSnapshot = nextToken
+  activeUserIdSnapshot = nextUserId
+  isLoggedIn.value = !!nextToken
+  nickname.value = nextNickname
+  userRole.value = nextRole
+
+  if (nextToken) {
+    restorePendingHazardPolling()
+  }
+}
+
+function handleStorageChange(event) {
+  if (!event.key || ['token', 'userId', 'nickname', 'role'].includes(event.key)) {
+    syncAuthState()
+  }
 }
 
 onMounted(() => {
@@ -1069,12 +1112,18 @@ onMounted(() => {
   } catch (e) {
     console.warn('恢复聊天记录失败', e)
   }
-  restorePendingHazardPolling()
+  syncAuthState()
   document.addEventListener('visibilitychange', handlePageVisibilityChange)
+  window.addEventListener('storage', handleStorageChange)
+})
+
+onActivated(() => {
+  syncAuthState()
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handlePageVisibilityChange)
+  window.removeEventListener('storage', handleStorageChange)
   stopAllHazardPolling()
 })
 
@@ -1088,6 +1137,8 @@ function handleLogout() {
   localStorage.removeItem('role')
   localStorage.removeItem('assistantSessionId')
   sessionStorage.removeItem('home_chat_messages')
+  activeTokenSnapshot = ''
+  activeUserIdSnapshot = ''
   sessionId = ''
   userRole.value = '0'
   isLoggedIn.value = false
@@ -1197,15 +1248,17 @@ async function executeStreamChat(text, fileToSend, imgUrl, isSilentUserMsg = fal
     }
 
     chatAbortController = new AbortController()
-    const res = await fetch('/api/ai/assistant/stream', {
+    const res = await authorizedFetch('/api/ai/assistant/stream', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + token },
       body: fd,
       signal: chatAbortController.signal,
     })
 
     if (!res.ok) {
-      messages.value.push({ role: 'assistant', content: '研判服务连接受阻，请检查网络或稍后再试。' })
+      messages.value.push({
+        role: 'assistant',
+        content: res.status === 401 ? '登录状态已失效，请重新登录后再发起研判。' : '研判服务连接受阻，请检查网络或稍后再试。'
+      })
       analyzing.value = false
       return
     }

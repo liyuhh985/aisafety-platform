@@ -589,6 +589,7 @@ import SecureImage from '../components/SecureImage.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { resolveHazardList } from '../constants/hazardTaxonomy.js'
+import request from '../utils/request.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -701,14 +702,8 @@ async function handleWithdraw() {
 
   actionLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${hazard.value.id}/withdraw`, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + token,
-      },
-    })
-    const json = await res.json().catch(() => ({}))
-    if (json.code === 200) {
+    const json = await request.post(`/api/hazard/${hazard.value.id}/withdraw`)
+    if (json && json.code === 200) {
       alert('上报记录已成功撤回！')
       if (userRole.value === '1') {
         if (json.data) {
@@ -723,29 +718,29 @@ async function handleWithdraw() {
       }
     } else {
       // 需求3: 错误码语义化分支 (必须读 json.code，HTTP 仍为 200)
-      if (json.code === 401) {
-        alert('登录凭证已失效，请重新登录')
-        localStorage.removeItem('token')
-        router.push('/login')
-      } else if (json.code === 409) {
+      if (json?.code === 409) {
         alert(json.message || '该任务已被受理，无法撤回')
         fetchHazardDetail()
-      } else if (json.code === 404) {
+      } else if (json?.code === 404) {
         alert(json.message || '任务不存在或无权限')
         router.replace('/hazard')
-      } else if (json.code === 403) {
+      } else if (json?.code === 403) {
         alert(json.message || '无权限执行此撤回操作')
-      } else if (json.code === 400) {
+      } else if (json?.code === 400) {
         alert(json.message || '请求参数错误')
-      } else if (json.code === 429) {
+      } else if (json?.code === 429) {
         alert(json.message || '操作过于频繁，请稍后再试')
       } else {
-        alert(json.message || '撤回处理未成功，请稍后重试')
+        alert(json?.message || '撤回处理未成功，请稍后重试')
       }
     }
   } catch (err) {
     console.error('撤回请求失败', err)
-    alert('网络请求异常，请稍后重试')
+    if (err.status === 401) {
+      alert('登录凭证已失效，请重新登录')
+    } else {
+      alert(err.message || '网络请求异常，请稍后重试')
+    }
   } finally {
     actionLoading.value = false
   }
@@ -768,29 +763,29 @@ async function fetchHazardDetail() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const res = await fetch(`/api/hazard/${id}`, {
-      headers: { Authorization: 'Bearer ' + token },
-    })
-    const json = await res.json().catch(() => ({}))
-    if (res.status === 401 || json.code === 401) {
-      localStorage.removeItem('token')
-      router.replace('/login?redirect=' + encodeURIComponent(route.fullPath))
-      return
-    }
-    if (json.code === 404) {
+    const json = await request.get(`/api/hazard/${id}`)
+    if (json?.code === 404) {
       errorMessage.value = json.message || '该工单不存在或已撤回（对普通用户不可见）'
       return
     }
-    if (json.code === 403) {
+    if (json?.code === 403) {
       errorMessage.value = json.message || '无权限查阅该工单'
       return
     }
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || `获取详情失败 (${res.status})`)
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '获取详情失败')
     }
     hazard.value = json.data
   } catch (err) {
     console.error('获取隐患详情失败', err)
+    if (err.status === 404 || err.code === 404) {
+      errorMessage.value = err.message || '该工单不存在或已撤回（对普通用户不可见）'
+      return
+    }
+    if (err.status === 403 || err.code === 403) {
+      errorMessage.value = err.message || '无权限查阅该工单'
+      return
+    }
     errorMessage.value = err.message || '获取隐患详情失败'
   } finally {
     loading.value = false
@@ -809,13 +804,9 @@ async function executeFlow(action) {
 
   actionLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${hazard.value.id}/${action}`, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token },
-    })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || `操作失败 (${res.status})`)
+    const json = await request.post(`/api/hazard/${hazard.value.id}/${action}`)
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '操作失败')
     }
 
     if (action === 'accept') {
@@ -854,20 +845,12 @@ async function submitDirectReview(pass) {
 
   actionLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${hazard.value.id}/review`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({
-        pass: pass,
-        remark: remark || defaultRemark,
-      }),
+    const json = await request.post(`/api/hazard/${hazard.value.id}/review`, {
+      pass: pass,
+      remark: remark || defaultRemark,
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '终审操作失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '终审操作失败')
     }
 
     if (pass) {
@@ -899,12 +882,9 @@ async function fetchHandlers() {
   handlerLoading.value = true
   handlerError.value = ''
   try {
-    const res = await fetch('/api/users/handlers', {
-      headers: { Authorization: 'Bearer ' + token }
-    })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '加载处理人员失败')
+    const json = await request.get('/api/users/handlers')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '加载处理人员失败')
     }
     handlerOptions.value = Array.isArray(json.data) ? json.data : []
   } catch (err) {
@@ -927,17 +907,11 @@ async function submitAssign() {
 
   modalLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${hazard.value.id}/assign`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({ handlerId: Number(targetHandlerId.value) }),
+    const json = await request.post(`/api/hazard/${hazard.value.id}/assign`, {
+      handlerId: Number(targetHandlerId.value),
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '派单失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '派单失败')
     }
 
     hazard.value.handlerId = Number(targetHandlerId.value)
@@ -980,17 +954,9 @@ async function submitAdminWithdraw() {
   adminWithdrawLoading.value = true
   adminWithdrawError.value = ''
   try {
-    const res = await fetch(`/api/hazard/${hazard.value.id}/admin-withdraw`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({ reason }),
-    })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '撤回失败')
+    const json = await request.post(`/api/hazard/${hazard.value.id}/admin-withdraw`, { reason })
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '撤回失败')
     }
     hazard.value = json.data
     adminWithdrawModalVisible.value = false
@@ -1015,20 +981,12 @@ async function submitReview() {
 
   modalLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${hazard.value.id}/review`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({
-        pass: reviewPass.value,
-        remark: reviewRemark.value || (reviewPass.value ? '审查通过' : '审查驳回'),
-      }),
+    const json = await request.post(`/api/hazard/${hazard.value.id}/review`, {
+      pass: reviewPass.value,
+      remark: reviewRemark.value || (reviewPass.value ? '审查通过' : '审查驳回'),
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '审查提交失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '审查提交失败')
     }
 
     if (reviewPass.value) {

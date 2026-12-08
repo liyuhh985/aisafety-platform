@@ -35,8 +35,10 @@ const dialogSource = read("components/LoginExpiredDialog.vue");
 assert.doesNotMatch(dialogSource, /localStorage\.(getItem|setItem)\(\s*['"]token['"]/, "对话框不应读写 token");
 assert.match(dialogSource, /重新登录/, "对话框应含重新登录按钮");
 
-// 登录成功后整页跳转，避免被缓存组件仍显示未登录态
+// 登录成功后通过安全路由跳转返回，配合 HomeView 的 onActivated 刷新缓存登录态
 const loginSource = read("views/LoginView.vue");
-assert.match(loginSource, /window\.location\.(assign|replace)/, "登录成功后应整页跳转");
+assert.match(loginSource, /router\.replace\(/, "登录成功后应执行 SPA 路由跳转");
+const homeSource = read("views/HomeView.vue");
+assert.match(homeSource, /\bonActivated\b/, "HomeView 应通过 onActivated 刷新登录态");
 
 console.log("authExpiryWiring: all assertions passed");

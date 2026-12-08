@@ -923,6 +923,7 @@ import {
   matchHazardFilter,
   getSubcategoriesByMajor
 } from '../constants/hazardTaxonomy.js'
+import request from '../utils/request.js'
 
 const router = useRouter()
 const userRole = ref(localStorage.getItem('role') || '0')
@@ -1041,16 +1042,9 @@ async function fetchHandlers() {
   handlerLoading.value = true
   handlerError.value = ''
   try {
-    const res = await fetch('/api/users/handlers', {
-      headers: { Authorization: 'Bearer ' + token }
-    })
-    const json = await res.json().catch(() => ({}))
-    if (res.status === 401) {
-      router.replace('/login?redirect=' + encodeURIComponent('/hazard'))
-      return
-    }
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '加载处理人员失败')
+    const json = await request.get('/api/users/handlers')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '加载处理人员失败')
     }
     handlerOptions.value = Array.isArray(json.data) ? json.data : []
   } catch (err) {
@@ -1073,12 +1067,8 @@ const adminStats = ref(null)
 async function fetchStats() {
   if (userRole.value !== '1') return
   try {
-    const token = localStorage.getItem('token')
-    const res = await fetch('/api/hazard/stats', {
-      headers: { Authorization: 'Bearer ' + token }
-    })
-    const json = await res.json().catch(() => ({}))
-    if (json.code === 200 && json.data) {
+    const json = await request.get('/api/hazard/stats')
+    if (json && json.code === 200 && json.data) {
       adminStats.value = json.data
     }
   } catch (e) {
@@ -1110,14 +1100,8 @@ async function confirmWithdraw() {
   withdrawError.value = ''
   actionLoadingId.value = item.id
   try {
-    const res = await fetch(`/api/hazard/${item.id}/withdraw`, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + token
-      }
-    })
-    const json = await res.json().catch(() => ({}))
-    if (json.code === 200) {
+    const json = await request.post(`/api/hazard/${item.id}/withdraw`)
+    if (json && json.code === 200) {
       withdrawDialogVisible.value = false
       showToast('上报记录已成功撤回')
       // 成功：用返回的 data 刷新该项 (status: 5, statusText: "已撤回")
@@ -1133,27 +1117,27 @@ async function confirmWithdraw() {
       fetchStats()
     } else {
       // 需求3: 错误码语义化分支 (必须读 json.code，HTTP 仍为 200)
-      if (json.code === 401) {
-        withdrawDialogVisible.value = false
-        showToast('登录凭证已失效，请重新登录', 'error')
-        localStorage.removeItem('token')
-        router.push('/login')
-      } else if (json.code === 409) {
+      if (json?.code === 409) {
         withdrawError.value = json.message || '该任务已被受理，无法撤回'
         fetchHazards()
-      } else if (json.code === 404) {
+      } else if (json?.code === 404) {
         withdrawDialogVisible.value = false
         showToast(json.message || '任务不存在或无权限', 'error')
         fetchHazards()
-      } else if (json.code === 403) {
+      } else if (json?.code === 403) {
         withdrawError.value = json.message || '无权限执行此撤回操作'
       } else {
-        withdrawError.value = json.message || '撤回处理未成功，请稍后重试'
+        withdrawError.value = json?.message || '撤回处理未成功，请稍后重试'
       }
     }
   } catch (err) {
     console.error('撤回请求失败', err)
-    withdrawError.value = '网络请求异常，请稍后重试'
+    if (err.status === 401) {
+      withdrawDialogVisible.value = false
+      showToast('登录凭证已失效，请重新登录', 'error')
+    } else {
+      withdrawError.value = err.message || '网络请求异常，请稍后重试'
+    }
   } finally {
     actionLoadingId.value = null
   }
@@ -1412,16 +1396,9 @@ async function fetchHazards() {
       ? '/api/hazard?status=3&current=1&size=50'
       : '/api/hazard?current=1&size=100'
 
-    const res = await fetch(apiUrl, {
-      headers: { Authorization: 'Bearer ' + token },
-    })
-    const json = await res.json().catch(() => ({}))
-    if (res.status === 401) {
-      router.replace('/login?redirect=' + encodeURIComponent('/hazard'))
-      return
-    }
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || `加载工单失败（${res.status}）`)
+    const json = await request.get(apiUrl)
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '加载工单失败')
     }
     const list = json.data?.records || json.data || []
     const safeList = Array.isArray(list) ? list : []
@@ -1454,13 +1431,9 @@ async function handleFlow(item, action) {
 
   actionLoadingId.value = item.id
   try {
-    const res = await fetch(`/api/hazard/${item.id}/${action}`, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token },
-    })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || `操作失败 (${res.status})`)
+    const json = await request.post(`/api/hazard/${item.id}/${action}`)
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '操作失败')
     }
 
     if (action === 'accept') {
@@ -1495,20 +1468,12 @@ async function quickSingleReview(item, pass) {
 
   actionLoadingId.value = item.id
   try {
-    const res = await fetch(`/api/hazard/${item.id}/review`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({
-        pass: pass,
-        remark: remark || defaultRemark,
-      }),
+    const json = await request.post(`/api/hazard/${item.id}/review`, {
+      pass: pass,
+      remark: remark || defaultRemark,
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '审查提交失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '审查提交失败')
     }
 
     if (pass) {
@@ -1543,21 +1508,13 @@ async function submitBatchReview() {
 
   batchSubmitting.value = true
   try {
-    const res = await fetch('/api/hazard/batch-review', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({
-        ids: selectedIds.value,
-        pass: batchPass.value,
-        remark: batchRemark.value || (batchPass.value ? '批量核准通过' : '批量驳回返工'),
-      }),
+    const json = await request.post('/api/hazard/batch-review', {
+      ids: selectedIds.value,
+      pass: batchPass.value,
+      remark: batchRemark.value || (batchPass.value ? '批量核准通过' : '批量驳回返工'),
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '批量审批请求失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '批量审批请求失败')
     }
 
     // 本地即时更新已选工单状态
@@ -1608,17 +1565,11 @@ async function submitAssign() {
 
   modalLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${currentOperatingItem.value.id}/assign`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({ handlerId: Number(selectedHandlerId.value) }),
+    const json = await request.post(`/api/hazard/${currentOperatingItem.value.id}/assign`, {
+      handlerId: Number(selectedHandlerId.value),
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '派单失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '派单失败')
     }
 
     const assignedName = selectedHandler.value?.nickname || selectedHandler.value?.email || '所选处理人员' 
@@ -1661,21 +1612,9 @@ async function submitAdminWithdraw() {
   adminWithdrawLoading.value = true
   adminWithdrawError.value = ''
   try {
-    const res = await fetch(`/api/hazard/${adminWithdrawTarget.value.id}/admin-withdraw`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({ reason }),
-    })
-    const json = await res.json().catch(() => ({}))
-    if (res.status === 401) {
-      router.replace('/login?redirect=' + encodeURIComponent('/hazard'))
-      return
-    }
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '撤回失败')
+    const json = await request.post(`/api/hazard/${adminWithdrawTarget.value.id}/admin-withdraw`, { reason })
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '撤回失败')
     }
     const action = adminWithdrawTarget.value.status === 0 ? '撤回' : '终止并撤回'
     adminWithdrawModalVisible.value = false
@@ -1702,20 +1641,12 @@ async function submitReview() {
 
   modalLoading.value = true
   try {
-    const res = await fetch(`/api/hazard/${currentOperatingItem.value.id}/review`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({
-        pass: reviewPass.value,
-        remark: reviewRemark.value || (reviewPass.value ? '审查通过' : '审查驳回'),
-      }),
+    const json = await request.post(`/api/hazard/${currentOperatingItem.value.id}/review`, {
+      pass: reviewPass.value,
+      remark: reviewRemark.value || (reviewPass.value ? '审查通过' : '审查驳回'),
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok || json.code !== 200) {
-      throw new Error(json.message || '审查提交失败')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '审查提交失败')
     }
 
     if (reviewPass.value) {
