@@ -87,3 +87,15 @@
   - `utils/request.js` 导出 `authorizedFetch`（供 SSE 与受保护图片 Blob 复用），并对 HTTP 401 及 JSON 业务 `code === 401` 统一触发 `notifyAuthExpired()`；全仓 9 个业务视图/组件的 28 处业务 API 裸 `fetch` 已全部迁移收敛，移除各页面私自 401 清除 token 或硬跳 `/login` 逻辑。
   - 前端 `29/29` 单元测试及生产构建通过。
 - 下一步：继续执行地图页 P0/P1 核心优化（`MapPage.vue` 首次加载点位不显示、手机抽屉定位、状态 3 颜色/文案统一、筛选视角保留及缺坐标处理）。
+
+## 地图页核心缺陷与交互优化（2026-12-08）
+
+- 任务分支：`codex/fix-map-rendering-and-mobile-ui`（基线 `origin/main` = `fe189e1`），契约：`.workflow/task-contracts/2026-12-08-map-optimization.md`
+- 证据：`.workflow/evidence/2026-12-08-map-optimization-report.md`
+- 已完成：
+  - 修复 `MapPage.vue` P0 首次加载点位不显示（实例创建后立即渲染点位，`complete` 仅作 `fitAllMarkers()` 补充）；
+  - 修复 P1 手机端抽屉溢出现象（`100dvh` + `<=767px` 固定底栏避让定位与最大高度约束）；
+  - 抽取 `utils/mapHazards.js`，统一状态 3 色彩与文案（`#16a34a` + `待验收/已办结`）于筛选、Marker、抽屉和信息窗；
+  - 筛选保留用户当前视野（新增显式“全览”按钮）；严格校验经纬度避免缺失坐标假落点；错误遮罩改用 SVG 并增加选中点位高亮联动。
+  - 前端 `31/31` 测试与 Vite 生产构建通过，只读验证子代理审查 Ready。
+- 下一步：合并地图优化 PR 后按需同步前端最新打包至云端站点，并视需求另开契约推进全站设计令牌与其余页面 emoji 清理。
