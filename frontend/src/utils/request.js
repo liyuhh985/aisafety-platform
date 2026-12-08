@@ -3,6 +3,8 @@
  * 具备自动 Token 鉴权注入、Query 参数序列化、401 拦截与响应结果解析能力
  */
 
+import { notifyAuthExpired } from './authToken.js'
+
 class ApiError extends Error {
   constructor(message, status, code, data) {
     super(message)
@@ -71,15 +73,9 @@ async function request(url, options = {}) {
       ...customOptions
     })
 
-    // 401 未授权拦截处理
+    // 401 未授权：触发登录过期提示，由对话框引导重新登录
     if (resp.status === 401) {
-      localStorage.removeItem('token')
-      localStorage.removeItem('userId')
-      localStorage.removeItem('role')
-      // 若处于非登录页面，重定向至登录页
-      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-        window.location.href = '/login'
-      }
+      notifyAuthExpired()
       throw new ApiError('登录状态已失效，请重新登录', 401, 401, null)
     }
 
