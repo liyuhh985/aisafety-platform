@@ -1,4 +1,5 @@
-﻿import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory } from 'vue-router'
+import { checkAuthExpiry } from '../utils/authExpiryWatcher.js'
 
 const routes = [
   {
@@ -61,6 +62,8 @@ const router = createRouter({
 
 // 全局路由守卫
 router.beforeEach((to, from, next) => {
+  // 每次导航检查登录是否已过期；过期时由对话框提示重新登录
+  checkAuthExpiry(to.path)
   const token = localStorage.getItem('token')
   if (to.meta.requiresAuth && !token) {
     next(`/login?redirect=${encodeURIComponent(to.fullPath)}`)

@@ -13,6 +13,9 @@
     <!-- 移动端底部常驻导航栏：仅在真机移动触控小屏时挂载，PC 桌面端彻底不渲染 -->
     <BottomNav v-if="shouldShowBottomNav" />
 
+    <!-- 登录过期提示：识别到过期或 401 时弹出 -->
+    <LoginExpiredDialog />
+
     <!-- 桌面端大缩放友好提示温润微胶囊 (支持一键关闭并记住状态) -->
     <div v-if="showZoomHint" class="desktop-zoom-hint-toast" role="status">
       <div class="hint-content">
@@ -36,6 +39,8 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import BottomNav from './components/BottomNav.vue'
+import LoginExpiredDialog from './components/LoginExpiredDialog.vue'
+import { startAuthExpiryWatcher, stopAuthExpiryWatcher } from './utils/authExpiryWatcher.js'
 
 const shouldShowBottomNav = ref(false)
 const showZoomHint = ref(false)
@@ -87,12 +92,14 @@ onMounted(() => {
     checkDeviceAndViewport()
   }
   window.addEventListener('resize', resizeHandler, { passive: true })
+  startAuthExpiryWatcher()
 })
 
 onBeforeUnmount(() => {
   if (resizeHandler) {
     window.removeEventListener('resize', resizeHandler)
   }
+  stopAuthExpiryWatcher()
 })
 </script>
 

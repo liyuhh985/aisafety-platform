@@ -136,8 +136,9 @@ async function handleLogin() {
       localStorage.setItem('userId', json.data.userId)
       localStorage.setItem('nickname', json.data.nickname || '值班专员')
       localStorage.setItem('role', json.data.role != null ? String(json.data.role) : '0')
+      // 整页跳转：避免被 keep-alive 缓存的首页组件仍显示未登录状态
       const redirect = route.query.redirect || '/'
-      router.push(redirect)
+      window.location.assign(redirect)
     } else {
       errorMsg.value = json.message || '登录失败'
     }

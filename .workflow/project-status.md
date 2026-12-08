@@ -67,3 +67,13 @@
 - 首页输入引导改为组件 `InputGuideShowcase.vue`：左侧两种图文输入方式（文字描述、图文上报），右侧逐字打出示例、依次显示研判结果的动态演示；示例内容使用本系统真实分类（井盖缺失、消防通道占用）。点击“用这个示例”只填入输入框，不自动发送。减少动效偏好下直接显示完整结果。已删除旧的三张引导卡片及其样式。构建、22/22 测试、SFC 编译通过；未做截图对比。
 
 - 2026-12-01：前端已同步到 Git。分支 `codex/frontend-polish`（基于 `origin/main`），提交 `57c3e53`，已推送到 GitHub。包含地址确认流程、去“AI 感”视觉优化、首页输入引导与地图页修复。证据：`.workflow/evidence/2026-12-01-frontend-sync-report.md`。已通过 PR #13 合并到 `main`（合并提交 `747842c`）。临时工作树与 `.frontend-latest` 已清理。
+
+## 登录过期弹窗验证中发现的新问题（2026-12-08，调查中）
+
+- 任务分支：`codex/fix-login-expiry-prompt`（基线 `origin/main` = `fd40e40`），契约：`.workflow/task-contracts/2026-12-08-login-expiry-prompt.md`
+- 已验证通过：过期 token 打开首页会弹出"登录已过期"对话框；"留在当前页"可关闭；无 token 时不弹；24 项测试与构建通过。
+- **已更正（非缺陷）**：最初记录"点击导航链接与重新登录后 URL 不跳转"，经排查是测试方式问题——无头浏览器标签页处于后台被节流，`router.push` 与动态 `import` 挂起。用 `Page.bringToFront` 加焦点模拟后，线上旧版本与本地构建都能正常跳转。
+  - 复现：注入过期 token → 打开 `/` → `document.querySelector('a[href="/hazard"]').click()` → 连续 5 秒轮询 `location.pathname` 仍为 `/`；点击"重新登录"后连续 4 秒仍为 `/`。
+  - 控制台无异常、无报错；仅出现 `[vite] server connection lost. Polling for restart...`（HMR 重连，与路由无关）。
+  - 待查方向：路由守卫是否被中断（`beforeEach` 内新增的 `checkAuthExpiry()`）、是否存在其他守卫或重定向、对话框 `router.push` 是否被取消。
+- **验证中发现并已修复的真缺陷**：跳转 `/login` 后对话框没有关闭（路由守卫在导航提交前用旧地址判断，又触发一次通知）。已改为守卫按目标路由判断、对话框进入登录页自动收起。
