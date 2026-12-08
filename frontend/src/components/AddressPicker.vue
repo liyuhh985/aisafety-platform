@@ -94,6 +94,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { canConfirmAddressSelection, canSubmitTask, normalizeAddressSelection } from '../utils/address-confirmation.mjs'
+import request from '../utils/request.js'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -184,9 +185,10 @@ async function ensureSearch() {
 
 async function searchPlacesFromBackend(keyword) {
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : ''
-  const response = await fetch(`/api/ai/address/search?keyword=${encodeURIComponent(keyword)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-  if (!response.ok) throw new Error(`地址搜索失败: HTTP ${response.status}`)
-  const json = await response.json()
+  const json = await request.get('/api/ai/address/search', { keyword }, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    skipAuth: !token,
+  })
   const payload = json && json.data ? json.data : json
   const items = payload && Array.isArray(payload.items) ? payload.items : []
   return items.map((item, index) => ({ id: item.id || `backend-${index}`, name: item.name || '', address: item.address || '', district: item.district || '', longitude: item.longitude, latitude: item.latitude }))

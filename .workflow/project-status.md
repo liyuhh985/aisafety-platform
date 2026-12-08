@@ -77,3 +77,13 @@
   - 控制台无异常、无报错；仅出现 `[vite] server connection lost. Polling for restart...`（HMR 重连，与路由无关）。
   - 待查方向：路由守卫是否被中断（`beforeEach` 内新增的 `checkAuthExpiry()`）、是否存在其他守卫或重定向、对话框 `router.push` 是否被取消。
 - **验证中发现并已修复的真缺陷**：跳转 `/login` 后对话框没有关闭（路由守卫在导航提交前用旧地址判断，又触发一次通知）。已改为守卫按目标路由判断、对话框进入登录页自动收起。
+
+## 前端刷新优化与请求统一（2026-12-08）
+
+- 任务分支：`codex/fix-frontend-refresh-and-fetch`（基线 `origin/main` = `d164ecb`），契约：`.workflow/task-contracts/2026-12-08-frontend-refresh-and-fetch.md`
+- 证据：`.workflow/evidence/2026-12-08-frontend-refresh-and-fetch-report.md`
+- 已完成：
+  - 修复 `HomeView.vue` 在 `<keep-alive include="HomeView">` 下登录态/角色不刷新的根因：通过 `onActivated` 与 `window` `storage` 事件同步账号状态并处理切号/退出清理，`LoginView.vue` 恢复安全 SPA 路由跳转（`router.replace`）。
+  - `utils/request.js` 导出 `authorizedFetch`（供 SSE 与受保护图片 Blob 复用），并对 HTTP 401 及 JSON 业务 `code === 401` 统一触发 `notifyAuthExpired()`；全仓 9 个业务视图/组件的 28 处业务 API 裸 `fetch` 已全部迁移收敛，移除各页面私自 401 清除 token 或硬跳 `/login` 逻辑。
+  - 前端 `29/29` 单元测试及生产构建通过。
+- 下一步：继续执行地图页 P0/P1 核心优化（`MapPage.vue` 首次加载点位不显示、手机抽屉定位、状态 3 颜色/文案统一、筛选视角保留及缺坐标处理）。

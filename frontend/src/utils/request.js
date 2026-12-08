@@ -15,6 +15,44 @@ class ApiError extends Error {
   }
 }
 
+function readStoredToken() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem('token') || '' : ''
+  } catch (e) {
+    return ''
+  }
+}
+
+/**
+ * 带统一鉴权与 401 过期通知的底层 Fetch（供 SSE 流、Blob 等非 JSON 接口使用）
+ */
+export async function authorizedFetch(url, options = {}) {
+  const {
+    headers = {},
+    skipAuth = false,
+    ...fetchOptions
+  } = options
+
+  const finalHeaders = { ...headers }
+  if (!skipAuth && !finalHeaders['Authorization']) {
+    const token = readStoredToken()
+    if (token) {
+      finalHeaders['Authorization'] = `Bearer ${token}`
+    }
+  }
+
+  const resp = await fetch(url, {
+    ...fetchOptions,
+    headers: finalHeaders,
+  })
+
+  if (resp.status === 401) {
+    notifyAuthExpired()
+  }
+
+  return resp
+}
+
 /**
  * 基础请求函数
  */
@@ -24,6 +62,7 @@ async function request(url, options = {}) {
     params,
     data,
     headers = {},
+    skipAuth = false,
     ...customOptions
   } = options
 
@@ -42,17 +81,11 @@ async function request(url, options = {}) {
     }
   }
 
-  // 2. 组装请求头（自动注入 JWT Token）
+  // 2. 组装请求头与请求体
   const finalHeaders = {
     ...headers
   }
 
-  const token = localStorage.getItem('token')
-  if (token && !finalHeaders['Authorization']) {
-    finalHeaders['Authorization'] = `Bearer ${token}`
-  }
-
-  // 3. 处理请求体
   let body = undefined
   if (data !== undefined && data !== null) {
     if (data instanceof FormData) {
@@ -64,18 +97,18 @@ async function request(url, options = {}) {
     }
   }
 
-  // 4. 发起网络请求
+  // 3. 发起网络请求（统一经过 authorizedFetch 处理 Token 注入与 HTTP 401）
   try {
-    const resp = await fetch(finalUrl, {
+    const resp = await authorizedFetch(finalUrl, {
       method,
       headers: finalHeaders,
       body,
+      skipAuth,
       ...customOptions
     })
 
-    // 401 未授权：触发登录过期提示，由对话框引导重新登录
+    // 401 未授权：authorizedFetch 已触发过期提示，这里直接抛出统一 ApiError
     if (resp.status === 401) {
-      notifyAuthExpired()
       throw new ApiError('登录状态已失效，请重新登录', 401, 401, null)
     }
 
@@ -86,6 +119,11 @@ async function request(url, options = {}) {
       result = await resp.json()
     } else {
       result = await resp.text()
+    }
+
+    if (result && typeof result === 'object' && result.code === 401) {
+      notifyAuthExpired()
+      throw new ApiError(result.message || '登录状态已失效，请重新登录', 401, 401, result)
     }
 
     if (!resp.ok) {

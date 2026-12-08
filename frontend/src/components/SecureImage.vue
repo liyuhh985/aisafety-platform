@@ -4,6 +4,7 @@
 
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { authorizedFetch } from '../utils/request.js'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps({
@@ -44,8 +45,7 @@ async function resolveSource(value) {
 
   abortController = new AbortController()
   try {
-    const response = await fetch(value, {
-      headers: { Authorization: `Bearer ${token}` },
+    const response = await authorizedFetch(value, {
       signal: abortController.signal,
     })
     if (!response.ok) throw new Error(`图片读取失败 (${response.status})`)

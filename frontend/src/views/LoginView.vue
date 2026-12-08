@@ -136,9 +136,10 @@ async function handleLogin() {
       localStorage.setItem('userId', json.data.userId)
       localStorage.setItem('nickname', json.data.nickname || '值班专员')
       localStorage.setItem('role', json.data.role != null ? String(json.data.role) : '0')
-      // 整页跳转：避免被 keep-alive 缓存的首页组件仍显示未登录状态
-      const redirect = route.query.redirect || '/'
-      window.location.assign(redirect)
+      // 首页已通过 onActivated 同步登录态，使用 SPA 路由跳转避免整页重载
+      const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+      const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/'
+      router.replace(safeRedirect)
     } else {
       errorMsg.value = json.message || '登录失败'
     }

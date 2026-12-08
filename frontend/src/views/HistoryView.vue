@@ -106,6 +106,7 @@ import SecureImage from '../components/SecureImage.vue'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { normalizeReport } from '../utils/report.js'
+import request from '../utils/request.js'
 
 const router = useRouter()
 const reports = ref([])
@@ -135,16 +136,9 @@ async function fetchReports() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const response = await fetch('/api/report', {
-      headers: { 'Authorization': 'Bearer ' + token },
-    })
-    const json = await response.json().catch(() => ({}))
-    if (response.status === 401) {
-      router.replace('/login?redirect=' + encodeURIComponent('/history'))
-      return
-    }
-    if (!response.ok || json.code !== 200) {
-      throw new Error(json.message || ('请求失败（' + response.status + '）'))
+    const json = await request.get('/api/report')
+    if (!json || json.code !== 200) {
+      throw new Error(json?.message || '请求失败')
     }
     const rawList = Array.isArray(json.data) ? json.data : []
     reports.value = rawList.map(normalizeReport)

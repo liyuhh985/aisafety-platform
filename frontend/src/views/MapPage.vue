@@ -217,6 +217,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { HAZARD_TAXONOMY, resolveHazardList, matchHazardFilter } from '../constants/hazardTaxonomy.js'
+import request from '../utils/request.js'
 
 const router = useRouter()
 const mapRootRef = ref(null)
@@ -370,10 +371,9 @@ function loadAMap() {
 
 // 匿名公开地图：接口只返回 id/经纬度/类别/状态/区县白名单字段。
 async function loadHazards() {
-  const res = await fetch('/api/hazard/map?limit=100')
-  const json = await res.json().catch(() => ({}))
-  if (!res.ok || json.code !== 200) {
-    throw new Error(json.message || '加载地图点位失败')
+  const json = await request.get('/api/hazard/map', { limit: 100 }, { skipAuth: true })
+  if (!json || json.code !== 200) {
+    throw new Error(json?.message || '加载地图点位失败')
   }
 
   const list = Array.isArray(json.data) ? json.data : []
