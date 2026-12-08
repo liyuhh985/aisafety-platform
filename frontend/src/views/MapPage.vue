@@ -9,7 +9,13 @@
     <!-- 错误遮罩 -->
     <div v-if="error" class="error-overlay">
       <div class="error-content">
-        <p class="error-icon">⚠️</p>
+        <div class="error-icon-box" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+        </div>
         <p class="error-text">{{ error }}</p>
         <button class="btn-pill btn-pill-primary mt-3" @click="loadDataAndInit">重新加载</button>
       </div>
@@ -95,6 +101,15 @@
           </div>
           <div class="filter-card-actions">
             <button
+              v-if="hasMappableHazards"
+              type="button"
+              class="filter-reset-btn"
+              @click="fitAllMarkers"
+              title="将视野居中到当前筛选点位"
+            >
+              全览
+            </button>
+            <button
               v-if="hasActiveFilter"
               type="button"
               class="filter-reset-btn"
@@ -153,6 +168,12 @@
             </button>
           </div>
         </div>
+
+        <p v-if="isLimitReached || missingLocationCount > 0" class="filter-meta-hint">
+          <span v-if="isLimitReached">当前仅展示最新 {{ MAP_QUERY_LIMIT }} 条记录</span>
+          <span v-if="isLimitReached && missingLocationCount > 0"> · </span>
+          <span v-if="missingLocationCount > 0">{{ missingLocationCount }} 条缺失坐标未在图面标出</span>
+        </p>
       </div>
     </transition>
 
@@ -171,9 +192,15 @@
         <div class="drawer-header">
           <div class="header-info">
             <span class="drawer-title">空间筛选点位清单</span>
-            <span class="drawer-meta">共筛选出 {{ displayHazards.length }} 个需要处置的隐患任务</span>
+            <span class="drawer-meta">
+              共筛选出 {{ displayHazards.length }} 个隐患任务<template v-if="missingLocationCount > 0">（{{ missingLocationCount }} 个暂无定位坐标）</template>
+            </span>
           </div>
-          <button class="drawer-close-btn" @click="showPanel = false">✕</button>
+          <button class="drawer-close-btn" @click="showPanel = false" aria-label="关闭点位列表">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
         </div>
 
         <div class="drawer-body">
@@ -186,7 +213,7 @@
             :key="item.id"
             class="drawer-item"
             :class="{ active: activeId === item.id }"
-            @click="flyTo(item)"
+            @click="item.hasValidLocation && flyTo(item)"
           >
             <div class="item-status-tag" :class="'status-' + item.status">
               {{ formatStatus(item.status) }}
@@ -199,10 +226,18 @@
                   class="item-type-badge"
                 >{{ cat.displayText }}</span>
               </div>
-              <span class="item-addr">{{ item.district || '三明市辖区' }}</span>
+              <div class="item-addr-row">
+                <span class="item-addr">{{ item.district || '三明市辖区' }}</span>
+                <span v-if="!item.hasValidLocation" class="missing-loc-tag">暂无定位坐标</span>
+              </div>
             </div>
             <div class="item-tail">
-              <button class="locate-btn" @click.stop="flyTo(item)">定位</button>
+              <button
+                class="locate-btn"
+                :disabled="!item.hasValidLocation"
+                :title="item.hasValidLocation ? '定位到地图点位' : '该工单缺少有效经纬度坐标'"
+                @click.stop="flyTo(item)"
+              >定位</button>
               <button class="locate-btn" @click.stop="openDetail(item.id)">详情</button>
             </div>
           </div>
@@ -216,9 +251,17 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { HAZARD_TAXONOMY, resolveHazardList, matchHazardFilter } from '../constants/hazardTaxonomy.js'
+import { HAZARD_TAXONOMY, resolveHazardList } from '../constants/hazardTaxonomy.js'
+import {
+  MAP_STATUS_OPTIONS,
+  formatMapStatus,
+  getMapStatusStyle,
+  normalizeMapHazard,
+  filterMapHazards,
+} from '../utils/mapHazards.js'
 import request from '../utils/request.js'
 
+const MAP_QUERY_LIMIT = 100
 const router = useRouter()
 const mapRootRef = ref(null)
 
@@ -273,15 +316,8 @@ let mapInstance = null
 let markers = []
 let infoWindow = null
 
-// 五态完整定义
-const statusOptions = [
-  { val: -1, label: '全部', color: '#64748b' },
-  { val: 0, label: '待处理', color: '#64748b' },
-  { val: 1, label: '已接单', color: '#1a73e8' },
-  { val: 2, label: '整改中', color: '#ea580c' },
-  { val: 3, label: '待验收/已办结', color: '#d97706' },
-  { val: 4, label: '已驳回', color: '#dc2626' },
-]
+// 五态完整定义（与抽屉、地图 Marker、信息窗共用同一数据源）
+const statusOptions = MAP_STATUS_OPTIONS
 
 const currentTheme = ref('amap://styles/macaron')
 const mapThemes = [
@@ -308,8 +344,7 @@ function goHome() {
 }
 
 function formatStatus(status) {
-  const map = { 0: '待处理', 1: '已接单', 2: '整改中', 3: '已完成', 4: '已驳回' }
-  return map[status] || '待处理'
+  return formatMapStatus(status)
 }
 
 function countByStatus(val) {
@@ -318,16 +353,21 @@ function countByStatus(val) {
 }
 
 const displayHazards = computed(() => {
-  return hazards.value.filter(h => {
-    if (filterStatus.value !== -1 && h.status !== filterStatus.value) {
-      return false
-    }
-    if (filterCategoryCode.value !== 'all') {
-      if (!matchHazardFilter(h.hazardTypes, filterCategoryCode.value)) return false
-    }
-    return true
+  return filterMapHazards(hazards.value, {
+    status: filterStatus.value,
+    categoryCode: filterCategoryCode.value,
   })
 })
+
+const missingLocationCount = computed(() => {
+  return displayHazards.value.filter(h => !h.hasValidLocation).length
+})
+
+const hasMappableHazards = computed(() => {
+  return displayHazards.value.some(h => h.hasValidLocation)
+})
+
+const isLimitReached = computed(() => hazards.value.length >= MAP_QUERY_LIMIT)
 
 function setFilterStatus(val) {
   filterStatus.value = val
@@ -371,25 +411,18 @@ function loadAMap() {
 
 // 匿名公开地图：接口只返回 id/经纬度/类别/状态/区县白名单字段。
 async function loadHazards() {
-  const json = await request.get('/api/hazard/map', { limit: 100 }, { skipAuth: true })
+  const json = await request.get('/api/hazard/map', { limit: MAP_QUERY_LIMIT }, { skipAuth: true })
   if (!json || json.code !== 200) {
     throw new Error(json?.message || '加载地图点位失败')
   }
 
   const list = Array.isArray(json.data) ? json.data : []
-  hazards.value = list.map(item => ({
-    id: Number(item.id),
-    hazardTypes: item.hazardTypes,
-    status: item.status != null ? item.status : 0,
-    district: item.district,
-    lng: Number(item.longitude) || 117.635,
-    lat: Number(item.latitude) || 26.265,
-  }))
+  hazards.value = list.map(normalizeMapHazard)
 }
 
 // 清理图面标注
 function clearMarkers() {
-  markers.forEach(m => m.setMap(null))
+  markers.forEach(entry => entry.marker.setMap(null))
   markers = []
   if (infoWindow) {
     infoWindow.close()
@@ -397,22 +430,42 @@ function clearMarkers() {
   }
 }
 
-// 渲染 Marker 点位 (五态色彩)
-function renderMarkers() {
+function updateMarkerHighlight() {
+  markers.forEach(({ id, element, marker, color }) => {
+    const isSelected = activeId.value === id
+    const ring = element.firstElementChild
+    if (ring) {
+      ring.style.boxShadow = isSelected
+        ? `0 0 0 4px ${color}33, 0 6px 16px rgba(15, 23, 42, 0.25)`
+        : '0 4px 14px rgba(0, 0, 0, 0.18)'
+    }
+    element.style.transform = isSelected ? 'scale(1.22)' : 'scale(1)'
+    if (typeof marker.setzIndex === 'function') {
+      marker.setzIndex(isSelected ? 160 : 100)
+    } else if (typeof marker.setZIndex === 'function') {
+      marker.setZIndex(isSelected ? 160 : 100)
+    }
+  })
+}
+
+function fitAllMarkers() {
+  if (!mapInstance || !markers.length) return
+  mapInstance.setFitView(markers.map(m => m.marker), false, [80, 40, 80, 40])
+}
+
+// 渲染 Marker 点位 (五态色彩)；仅在明确需要时自适应调整视野，筛选不再打断用户视角
+function renderMarkers({ fitView = false } = {}) {
   if (!mapInstance || !window.AMap) return
   clearMarkers()
 
-  const colorMap = {
-    0: '#64748b', // 待处理 灰
-    1: '#1a73e8', // 已接单 蓝
-    2: '#ea580c', // 整改中 橙
-    3: '#16a34a', // 已完成 绿
-    4: '#dc2626', // 已驳回 红
+  const list = displayHazards.value
+  if (activeId.value !== null && !list.some(h => h.id === activeId.value && h.hasValidLocation)) {
+    activeId.value = null
   }
 
-  const list = displayHazards.value
   list.forEach(h => {
-    const color = colorMap[h.status] || '#64748b'
+    if (!h.hasValidLocation) return
+    const { color } = getMapStatusStyle(h.status)
 
     const markerContent = document.createElement('div')
     markerContent.className = 'custom-amap-marker'
@@ -422,16 +475,16 @@ function renderMarkers() {
         background: #ffffff; border: 2.5px solid ${color};
         display: flex; align-items: center; justify-content: center;
         box-shadow: 0 4px 14px rgba(0,0,0,0.18); cursor: pointer;
-        transition: transform 0.2s;
+        transition: transform 0.2s, box-shadow 0.2s;
       ">
         <div style="width: 10px; height: 10px; border-radius: 50%; background: ${color};"></div>
       </div>
     `
     markerContent.addEventListener('mouseenter', () => {
-      markerContent.style.transform = 'scale(1.2)'
+      markerContent.style.transform = 'scale(1.22)'
     })
     markerContent.addEventListener('mouseleave', () => {
-      markerContent.style.transform = 'scale(1)'
+      markerContent.style.transform = activeId.value === h.id ? 'scale(1.22)' : 'scale(1)'
     })
 
     const marker = new window.AMap.Marker({
@@ -443,14 +496,17 @@ function renderMarkers() {
 
     marker.on('click', () => {
       activeId.value = h.id
+      updateMarkerHighlight()
       showInfo(h)
     })
 
     marker.setMap(mapInstance)
-    markers.push(marker)
+    markers.push({ id: h.id, marker, element: markerContent, color })
   })
-  if (markers.length > 0) {
-    mapInstance.setFitView(markers, false, [80, 40, 80, 40])
+
+  updateMarkerHighlight()
+  if (fitView && markers.length > 0) {
+    fitAllMarkers()
   }
 }
 
@@ -465,13 +521,15 @@ function escapeHtml(str) {
 
 // 公开信息窗只展示白名单字段，不拼接图片、描述、精确地址或处理人。
 function showInfo(h) {
-  if (!mapInstance || !window.AMap) return
+  if (!mapInstance || !window.AMap || !h.hasValidLocation) return
   activeId.value = h.id
+  updateMarkerHighlight()
 
   const categoryBadges = resolveHazardList(h.hazardTypes)
     .map(cat => `<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:#f1f5f9;color:#334155;white-space:nowrap;">${escapeHtml(cat.displayText)}</span>`)
     .join('') || '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:#f1f5f9;color:#334155;">未定类别</span>'
-  const statusName = escapeHtml(formatStatus(h.status))
+  const statusStyle = getMapStatusStyle(h.status)
+  const statusName = escapeHtml(statusStyle.label)
   const district = escapeHtml(h.district || '三明市辖区')
   const safeId = Number(h.id)
 
@@ -483,7 +541,7 @@ function showInfo(h) {
     ">
       <div style="padding: 14px;">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-          <span style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:9999px; background:#eff6ff; color:#1a73e8;">
+          <span style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:9999px; background:${statusStyle.bg}; color:${statusStyle.textColor};">
             ${statusName}
           </span>
           <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; min-width:0;">
@@ -509,6 +567,7 @@ function showInfo(h) {
   infoWindow.open(mapInstance, [h.lng, h.lat])
 }
 function flyTo(h) {
+  if (!h || !h.hasValidLocation) return
   if (mapInstance) {
     mapInstance.setCenter([h.lng, h.lat])
     mapInstance.setZoom(15)
@@ -547,7 +606,15 @@ async function loadDataAndInit() {
     map.addControl(new AMap.Scale())
     mapInstance = map
     loading.value = false
-    map.on('complete', () => renderMarkers())
+    // 立即挂载初始点位，避免缓存瓦片导致 complete 先于监听触发而漏掉渲染
+    let fittedOnComplete = false
+    renderMarkers({ fitView: true })
+    map.on('complete', () => {
+      if (!fittedOnComplete) {
+        fittedOnComplete = true
+        fitAllMarkers()
+      }
+    })
   } catch (e) {
     console.error('初始化地图失败', e)
     error.value = '地图服务连接受阻：' + e.message
@@ -572,6 +639,7 @@ onBeforeUnmount(() => {
   position: relative;
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: #f8fafd;
 }
@@ -897,6 +965,11 @@ onBeforeUnmount(() => {
   background: #eff6ff;
   color: #1a73e8;
 }
+.filter-meta-hint {
+  margin: 0;
+  font-size: 11px;
+  color: #64748b;
+}
 .filter-sep {
   height: 1px;
   background: rgba(0, 0, 0, 0.06);
@@ -1059,9 +1132,23 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   margin-bottom: 2px;
 }
+.item-addr-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .item-addr {
   font-size: 11px;
   color: #64748b;
+}
+.missing-loc-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 
 .locate-btn {
@@ -1073,6 +1160,11 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+}
+.locate-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  color: #94a3b8;
 }
 
 /* 模态框设计 */
@@ -1290,7 +1382,16 @@ onBeforeUnmount(() => {
   text-align: center; padding: 24px; background: #ffffff;
   border-radius: 16px; border: 1px solid #fecaca; box-shadow: 0 10px 30px rgba(0,0,0,0.06);
 }
-.error-icon { font-size: 32px; margin-bottom: 8px; }
+.error-icon-box {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 10px;
+  border-radius: 14px;
+  background: #fef2f2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .error-text { font-size: 14px; color: #dc2626; }
 
 /* 弹窗全局修饰 */
@@ -1379,15 +1480,22 @@ onBeforeUnmount(() => {
     font-size: 11px;
   }
 
-  /* 底部抽屉呼出胶囊与抽屉，避让底部导航栏 */
+  /* 底部抽屉呼出胶囊与抽屉，使用 fixed 相对视口定位，避免 100vh 容器偏移推出屏幕 */
   .panel-toggle-capsule {
-    bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+    position: fixed !important;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
     padding: 6px 14px;
     font-size: 12px;
+    z-index: 998 !important;
   }
   .hazard-drawer {
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px)) !important;
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
     max-height: 55vh;
+    max-height: min(55dvh, calc(100dvh - 140px));
+    z-index: 1050 !important;
   }
 }
 </style>
