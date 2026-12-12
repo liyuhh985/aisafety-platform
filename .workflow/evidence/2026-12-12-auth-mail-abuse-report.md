@@ -36,7 +36,7 @@
   - 发信预算：`first=0 cooldown=-2 budget=2`。
   - 熔断：`calls=0 0 0 0 1 opened=1`。
 - 真实 SMTP 异常分类验证：`RCPT_451_INFRA=true`、`WRAPPED_RCPT_451_INFRA=true`、`MAIL_FROM_550_INFRA=true`、`RCPT_550_INFRA=false`。
-- 真实 Redis `AuthMailAbuseIT` 已由 `mvn test` 编译；本机无 Docker，未执行容器运行门禁。
+- 真实 Redis `AuthMailAbuseIT` 已由 CI Run `48984513791` / `48984481211` 的 Java Testcontainers IT 执行通过；本机因无 Docker 未重复执行。
 - 单测报告：`safety-service/target/surefire-reports`、`safety-web/target/surefire-reports`。
 
 ## 审查结论
@@ -45,20 +45,20 @@
 - 第一轮：发现 CAPTCHA Key 碰撞、前端 `required` 回归、收件人错误误触熔断、真实 Redis 覆盖不足。
 - 第二轮：发现 IT cooldown 用例错误、预算窗口覆盖不足、临时 SMTP 子类分类顺序错误。
 - 最终审查：`0a8f589` 结论为 Ready，无阻塞问题。
-- 剩余风险：本机无 Docker，`AuthMailAbuseIT` 的容器实跑需由 CI `mvn verify` 完成；本地图形验证码是速度限制，不替代边缘 WAF/第三方风控。
+- 剩余风险：本地图形验证码是速度限制，不替代边缘 WAF/第三方风控；生产部署和真实发码冒烟尚未执行。
 
 ## 分支与工作树
 
-- 合并 commit / PR：暂无（尚未推送、合并或部署）。
-- 本地分支：保留，等待 CI/PR。
-- 远端分支：未创建。
+- Draft PR：[#68](https://github.com/liyuhh985/aisafety-platform/pull/68)，尚未合并或部署。
+- 本地分支：保留，等待 PR 合并。
+- 远端分支：`origin/codex/fix-auth-mail-abuse`，已推送。
 - 工作树：保留当前主工作树。
 
 ## 未完成或后续
 
-- 推送 `codex/fix-auth-mail-abuse` 并创建 draft PR。
-- 在 CI 执行 `.\mvnw.cmd verify`，确认 `AuthMailAbuseIT` 容器运行全绿。
-- CI 全绿后合并、删除任务分支，再单独执行生产部署和真实发码冒烟。
+- Draft PR #68 已创建并推送。
+- CI 已完成：Run `48984513791` 与 Run `48984481211` 均成功，包含 Java Testcontainers IT。
+- PR #68 的 CI 已全绿；合并后删除任务分支，再单独执行生产部署和真实发码冒烟。
 - 建议后续更换专用 no-reply SMTP 账号，并在 Nginx/WAF 增加边缘限流。
 
 ## 停止条件检查

@@ -106,5 +106,5 @@
 - 事故：12 月 12 日凌晨发码接口被自动化扫描，538 次命中 `/api/auth/code`，18 次进入发信逻辑；截图退信时间与日志一致。
 - 已完成：一次性图形挑战、UUID/独立 attempts Key、邮箱/IP/全局限额、SMTP 基础设施熔断、真实 HTTP 429/503、前端注册页接入、真实 Redis IT。
 - 验证：Java 212 项单测全过，前端 33 项测试和 Vite 构建通过；只读审查最终 Ready。
-- 待完成：本机无 Docker，`AuthMailAbuseIT` 尚未实跑；需推送后由 CI `mvn verify` 验证，再合并和部署。
-- 下一步：推送分支并创建 draft PR，等待容器门禁全绿后合并。
+- 已推送 Draft PR #68；CI Run `48984513791` 与 `48984481211` 全绿，包含 Java Testcontainers IT。
+- 下一步：确认 Draft PR #68 后标记 Ready 并合并，再执行生产部署和真实发码冒烟。
