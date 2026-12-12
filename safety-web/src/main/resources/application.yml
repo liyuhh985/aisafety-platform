@@ -99,8 +99,20 @@ logging:
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [trace=%X{traceId:-}] %logger{36} - %msg%n"
 
+mail-abuse:
+  email-cooldown-seconds: ${MAIL_ABUSE_EMAIL_COOLDOWN_SECONDS:60}
+  email-hourly-limit: ${MAIL_ABUSE_EMAIL_HOURLY_LIMIT:5}
+  email-daily-limit: ${MAIL_ABUSE_EMAIL_DAILY_LIMIT:10}
+  ip-hourly-limit: ${MAIL_ABUSE_IP_HOURLY_LIMIT:10}
+  ip-daily-limit: ${MAIL_ABUSE_IP_DAILY_LIMIT:30}
+  global-minute-limit: ${MAIL_ABUSE_GLOBAL_MINUTE_LIMIT:10}
+  global-hourly-limit: ${MAIL_ABUSE_GLOBAL_HOURLY_LIMIT:100}
+  global-daily-limit: ${MAIL_ABUSE_GLOBAL_DAILY_LIMIT:300}
+  failure-threshold: ${MAIL_ABUSE_FAILURE_THRESHOLD:5}
+  failure-window-seconds: ${MAIL_ABUSE_FAILURE_WINDOW_SECONDS:600}
+  open-seconds: ${MAIL_ABUSE_OPEN_SECONDS:300}
+
 file-asset:
   cleanup:
     poll-delay-ms: ${FILE_ASSET_CLEANUP_POLL_DELAY_MS:600000}
     batch-size: ${FILE_ASSET_CLEANUP_BATCH_SIZE:50}
-

@@ -3,10 +3,12 @@ package com.safety.service.service;
 import com.safety.common.constant.RedisConstant;
 import com.safety.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MailService {
@@ -47,12 +50,14 @@ public class MailService {
 
     private final JavaMailSender mailSender;
     private final StringRedisTemplate redisTemplate;
+    private final MailAbuseGuard abuseGuard;
 
     @Value("${spring.mail.username}")
     private String from;
 
-    public void sendCode(String toEmail) {
+    public void sendCode(String toEmail, String clientIp) {
         String email = normalizeEmail(toEmail);
+        abuseGuard.acquire(email, clientIp);
         String code = String.format(Locale.ROOT, "%06d", SECURE_RANDOM.nextInt(CODE_BOUND));
         String codeKey = RedisConstant.EMAIL_CODE_PREFIX + email;
         redisTemplate.delete(attemptsKey(codeKey));
@@ -65,7 +70,23 @@ public class MailService {
         msg.setTo(email);
         msg.setSubject("安全隐患分析平台 - 验证码");
         msg.setText("你的验证码是：" + code + "，5分钟内有效。");
-        mailSender.send(msg);
+        try {
+            mailSender.send(msg);
+            abuseGuard.recordSuccess();
+        } catch (MailException e) {
+            try {
+                redisTemplate.delete(codeKey);
+            } catch (RuntimeException cleanupException) {
+                log.warn("清理发送失败验证码时发生异常: {}", cleanupException.getClass().getSimpleName());
+            }
+            if (MailFailureClassifier.isInfrastructureFailure(e)) {
+                abuseGuard.recordFailure();
+                log.warn("邮件基础设施发送失败: {}", e.getClass().getSimpleName());
+                throw new BusinessException(503, "邮件服务暂时不可用，请稍后再试");
+            }
+            log.warn("邮件收件人或内容被拒绝: {}", e.getClass().getSimpleName());
+            throw new BusinessException(400, "邮箱验证码发送失败，请检查邮箱地址后重试");
+        }
     }
 
     /**

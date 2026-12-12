@@ -49,8 +49,18 @@
           <label class="form-label">电子邮箱</label>
           <input v-model="registerForm.email" type="email" class="form-input" placeholder="请输入有效邮箱" required />
         </div>
+        <div class="form-group">
+          <label class="form-label">人机安全验证</label>
+          <div class="captcha-row">
+            <input v-model="registerForm.captchaCode" type="text" class="form-input captcha-input" maxlength="8" placeholder="输入右侧字符" />
+            <button type="button" class="captcha-card" :disabled="captchaLoading" aria-label="刷新安全验证图片" @click="refreshCaptcha">
+              <img v-if="captchaImage" :src="captchaImage" alt="安全验证图片" />
+              <span v-else>{{ captchaLoading ? '加载中...' : '点击刷新' }}</span>
+            </button>
+          </div>
+        </div>
         <div class="form-group code-group">
-          <label class="form-label">安全验证码</label>
+          <label class="form-label">邮箱验证码</label>
           <div class="code-row">
             <input v-model="registerForm.code" type="text" class="form-input code-input" placeholder="6位验证码" required />
             <button type="button" class="send-code-btn btn-pill-secondary" :disabled="codeSending" @click="sendCode">
@@ -76,9 +86,9 @@
 </template>
 
 <script setup>
-import { ref, reactive } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { login, register, sendEmailCode } from '../api/auth.js'
+import { getCaptcha, login, register, sendEmailCode } from '../api/auth.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -88,10 +98,12 @@ const loading = ref(false)
 const errorMsg = ref('')
 
 const loginForm = reactive({ email: '', password: '' })
-const registerForm = reactive({ email: '', password: '', code: '', nickname: '' })
+const registerForm = reactive({ email: '', password: '', code: '', nickname: '', captchaId: '', captchaCode: '' })
 
 const codeSending = ref(false)
 const codeCountdown = ref(0)
+const captchaImage = ref('')
+const captchaLoading = ref(false)
 let timer = null
 
 function startCountdown() {
@@ -105,22 +117,58 @@ function startCountdown() {
   }, 1000)
 }
 
+async function refreshCaptcha() {
+  captchaLoading.value = true
+  try {
+    const json = await getCaptcha()
+    if (json.code === 200 && json.data) {
+      registerForm.captchaId = json.data.challengeId
+      registerForm.captchaCode = ''
+      captchaImage.value = json.data.image
+    } else {
+      errorMsg.value = json.message || '安全验证加载失败'
+    }
+  } catch (e) {
+    captchaImage.value = ''
+    errorMsg.value = e.message || '安全验证加载失败，请重试'
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
+watch(mode, (value) => {
+  if (value === 'register') {
+    refreshCaptcha()
+  }
+})
+
 async function sendCode() {
   if (!registerForm.email) {
     errorMsg.value = '请先输入邮箱'
     return
   }
+  if (!registerForm.captchaId || !registerForm.captchaCode) {
+    errorMsg.value = '请先完成人机安全验证'
+    return
+  }
   errorMsg.value = ''
   codeSending.value = true
   try {
-    const json = await sendEmailCode(registerForm.email)
+    const json = await sendEmailCode(
+      registerForm.email,
+      registerForm.captchaId,
+      registerForm.captchaCode,
+    )
     if (json.code === 200) {
       startCountdown()
+      await refreshCaptcha()
     } else {
       errorMsg.value = json.message || '验证码发送失败'
+      await refreshCaptcha()
     }
   } catch (e) {
     errorMsg.value = e.message || '网络异常，请重试'
+    await refreshCaptcha()
   } finally {
     codeSending.value = false
   }
@@ -154,7 +202,12 @@ async function handleRegister() {
   errorMsg.value = ''
   loading.value = true
   try {
-    const json = await register(registerForm)
+    const json = await register({
+      email: registerForm.email,
+      password: registerForm.password,
+      code: registerForm.code,
+      nickname: registerForm.nickname,
+    })
     if (json.code === 200) {
       mode.value = 'login'
       loginForm.email = registerForm.email
@@ -301,6 +354,42 @@ async function handleRegister() {
   box-shadow: 0 0 0 3px rgba(26, 115, 232, 0.15);
 }
 
+.captcha-row {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.captcha-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.captcha-card {
+  width: 142px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.captcha-card img {
+  display: block;
+  width: 140px;
+  height: 42px;
+  object-fit: cover;
+}
+
+.captcha-card:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
 .code-row {
   display: flex;
   gap: 10px;
@@ -334,6 +423,14 @@ async function handleRegister() {
 @media (max-width: 480px) {
   .login-card {
     padding: 28px 20px;
+  }
+
+  .captcha-card {
+    width: 124px;
+  }
+
+  .captcha-card img {
+    width: 122px;
   }
 }
 </style>
