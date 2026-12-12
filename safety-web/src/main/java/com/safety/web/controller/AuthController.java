@@ -6,7 +6,9 @@ import com.safety.common.util.JwtUtil;
 import com.safety.pojo.dto.LoginDTO;
 import com.safety.pojo.dto.RegisterDTO;
 import com.safety.pojo.dto.SendCodeDTO;
+import com.safety.pojo.vo.CaptchaVO;
 import com.safety.pojo.vo.LoginVO;
+import com.safety.service.service.CaptchaService;
 import com.safety.service.service.MailService;
 import com.safety.service.service.UserService;
 import com.safety.web.annotation.RateLimit;
@@ -16,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -29,8 +32,18 @@ public class AuthController {
 
     private final UserService userService;
     private final MailService mailService;
+    private final CaptchaService captchaService;
     private final JwtUtil jwtUtil;
     private final StringRedisTemplate redisTemplate;
+
+    @RateLimit(
+            key = "'captcha:' + #request.remoteAddr",
+            count = 10,
+            time = 60)
+    @GetMapping("/captcha")
+    public R<CaptchaVO> captcha(HttpServletRequest request) {
+        return R.ok(captchaService.createChallenge());
+    }
 
     @RateLimit(
             key = "'send_code:' + #request.remoteAddr",
@@ -39,7 +52,8 @@ public class AuthController {
     @PostMapping(value = {"/send-code", "/code"})
     public R<Void> sendCode(@Valid @RequestBody SendCodeDTO dto,
                             HttpServletRequest request) {
-        mailService.sendCode(dto.getEmail());
+        captchaService.verifyAndConsume(dto.getCaptchaId(), dto.getCaptchaCode());
+        mailService.sendCode(dto.getEmail(), request.getRemoteAddr());
         return R.ok();
     }
 
@@ -79,5 +93,3 @@ public class AuthController {
         return null;
     }
 }
-
-

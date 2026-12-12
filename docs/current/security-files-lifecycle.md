@@ -67,13 +67,17 @@ Authorization: Bearer <token>
 - 上传元数据失败时尽力删除已写入对象；生产化仍需孤儿对象扫描。
 - 删除对象不是数据库事务的一部分，使用 Outbox 做最终一致清理。
 
-## 5. 限流
+## 5. 限流与邮件滥用防护
 
 - `@RateLimit` + `RateLimitAspect` + Redisson `RRateLimiter`。
 - SpEL 从方法参数生成限流 key。
 - 当前使用 `RateType.OVERALL`，key 已按业务维度拼接。
-- 超限抛 `BusinessException(429)`。
-- 风险：SpEL 表达式必须受控；key 必须有明确生命周期和基数上限。
+- 超限抛 `BusinessException(429)`，GlobalExceptionHandler 同步返回 HTTP 429。
+- 注册发码前必须通过一次性图形验证码；挑战 120 秒过期、消费即删除，连续错误 5 次后作废。
+- 发信同时受邮箱冷却、邮箱小时/日限额、IP 小时/日限额和全局分钟/小时/日预算约束。
+- SMTP 连续失败达到阈值后打开熔断，期间不再调用邮件服务；成功发送后清除连续失败计数。
+- 限流 key 中的邮箱与 IP 使用 SHA-256 摘要，避免把原始个人信息写入 Redis key。
+- 风险：图形验证码是本地速度限制手段，不等同于成熟的第三方人机风控；高风险环境仍应在 Nginx/WAF 叠加边缘限流。
 
 ## 6. 多级缓存
 
@@ -95,5 +99,5 @@ Authorization: Bearer <token>
 - 没有 Refresh Token、设备管理、细粒度 RBAC/ABAC。
 - 没有病毒扫描、分片上传和完整的孤儿对象巡检。
 - Redis 连接异常时的认证降级策略需要按安全等级明确。
-- 限流目前没有全局限流与热点 key 清理策略。
+- 邮件发信已有全局预算，但验证码挑战仍是本地图形方案，尚未接入设备指纹或第三方人机风控。
 - 缓存一致性没有完整压测和线上指标。

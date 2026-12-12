@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
@@ -47,12 +48,14 @@ public class MailService {
 
     private final JavaMailSender mailSender;
     private final StringRedisTemplate redisTemplate;
+    private final MailAbuseGuard abuseGuard;
 
     @Value("${spring.mail.username}")
     private String from;
 
-    public void sendCode(String toEmail) {
+    public void sendCode(String toEmail, String clientIp) {
         String email = normalizeEmail(toEmail);
+        abuseGuard.acquire(email, clientIp);
         String code = String.format(Locale.ROOT, "%06d", SECURE_RANDOM.nextInt(CODE_BOUND));
         String codeKey = RedisConstant.EMAIL_CODE_PREFIX + email;
         redisTemplate.delete(attemptsKey(codeKey));
@@ -65,7 +68,14 @@ public class MailService {
         msg.setTo(email);
         msg.setSubject("安全隐患分析平台 - 验证码");
         msg.setText("你的验证码是：" + code + "，5分钟内有效。");
-        mailSender.send(msg);
+        try {
+            mailSender.send(msg);
+            abuseGuard.recordSuccess();
+        } catch (MailException e) {
+            redisTemplate.delete(codeKey);
+            abuseGuard.recordFailure();
+            throw new BusinessException(503, "邮件服务暂时不可用，请稍后再试");
+        }
     }
 
     /**

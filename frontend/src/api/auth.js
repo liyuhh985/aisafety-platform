@@ -11,8 +11,12 @@ export function register(data) {
   return request.post('/api/auth/register', data)
 }
 
-export function sendEmailCode(email) {
-  return request.post('/api/auth/code', { email })
+export function getCaptcha() {
+  return request.get('/api/auth/captcha')
+}
+
+export function sendEmailCode(email, captchaId, captchaCode) {
+  return request.post('/api/auth/code', { email, captchaId, captchaCode })
 }
 
 export function logout() {
