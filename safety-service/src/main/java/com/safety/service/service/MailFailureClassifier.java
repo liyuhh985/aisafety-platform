@@ -1,6 +1,9 @@
 package com.safety.service.service;
 
+import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.AddressException;
 import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailException;
 import org.springframework.mail.MailSendException;
 
 import java.net.ConnectException;
@@ -31,6 +34,9 @@ final class MailFailureClassifier {
                 || throwable instanceof UnknownHostException) {
             return true;
         }
+        if (throwable instanceof SendFailedException || throwable instanceof AddressException) {
+            return false;
+        }
 
         String className = throwable.getClass().getName();
         if (className.endsWith(".MailConnectException")
@@ -42,16 +48,29 @@ final class MailFailureClassifier {
         }
 
         if (throwable instanceof MailSendException mailSendException) {
+            boolean sawNestedFailure = false;
             Exception[] nested = mailSendException.getMessageExceptions();
             if (nested != null) {
                 for (Exception exception : nested) {
+                    sawNestedFailure = true;
                     if (isInfrastructureFailure(exception, seen)) {
                         return true;
                     }
                 }
             }
+            if (sawNestedFailure) {
+                return false;
+            }
         }
-        return isInfrastructureFailure(throwable.getCause(), seen);
+
+        Throwable cause = throwable.getCause();
+        if (cause instanceof SendFailedException || cause instanceof AddressException) {
+            return false;
+        }
+        if (cause != null && isInfrastructureFailure(cause, seen)) {
+            return true;
+        }
+        return throwable instanceof MailException;
     }
 
     private static boolean isTemporarySmtpFailure(Throwable throwable) {

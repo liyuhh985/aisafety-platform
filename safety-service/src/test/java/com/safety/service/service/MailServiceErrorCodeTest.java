@@ -2,6 +2,7 @@ package com.safety.service.service;
 
 import com.safety.common.constant.RedisConstant;
 import com.safety.common.exception.BusinessException;
+import jakarta.mail.SendFailedException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -144,7 +145,8 @@ class MailServiceErrorCodeTest {
     @Test
     void recipientRejectionDoesNotTripGlobalCircuit() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        doThrow(new MailSendException("recipient rejected"))
+        doThrow(new MailSendException("recipient rejected",
+                new SendFailedException("invalid recipient")))
                 .when(mailSender).send(any(SimpleMailMessage.class));
         MailService service = new MailService(mailSender, redisTemplate, abuseGuard);
         ReflectionTestUtils.setField(service, "from", "no-reply@test.invalid");
