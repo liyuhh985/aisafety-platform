@@ -3,6 +3,7 @@ package com.safety.service.service;
 import com.safety.common.constant.RedisConstant;
 import com.safety.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MailService {
@@ -72,9 +74,18 @@ public class MailService {
             mailSender.send(msg);
             abuseGuard.recordSuccess();
         } catch (MailException e) {
-            redisTemplate.delete(codeKey);
-            abuseGuard.recordFailure();
-            throw new BusinessException(503, "邮件服务暂时不可用，请稍后再试");
+            try {
+                redisTemplate.delete(codeKey);
+            } catch (RuntimeException cleanupException) {
+                log.warn("清理发送失败验证码时发生异常: {}", cleanupException.getClass().getSimpleName());
+            }
+            if (MailFailureClassifier.isInfrastructureFailure(e)) {
+                abuseGuard.recordFailure();
+                log.warn("邮件基础设施发送失败: {}", e.getClass().getSimpleName());
+                throw new BusinessException(503, "邮件服务暂时不可用，请稍后再试");
+            }
+            log.warn("邮件收件人或内容被拒绝: {}", e.getClass().getSimpleName());
+            throw new BusinessException(400, "邮箱验证码发送失败，请检查邮箱地址后重试");
         }
     }
 

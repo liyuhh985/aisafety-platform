@@ -9,6 +9,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -123,9 +124,9 @@ class MailServiceErrorCodeTest {
     }
 
     @Test
-    void smtpFailureRemovesCodeAndRecordsCircuitFailure() {
+    void smtpInfrastructureFailureRemovesCodeAndRecordsCircuitFailure() {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        doThrow(new MailSendException("smtp down"))
+        doThrow(new MailAuthenticationException("smtp auth failed"))
                 .when(mailSender).send(any(SimpleMailMessage.class));
         MailService service = new MailService(mailSender, redisTemplate, abuseGuard);
         ReflectionTestUtils.setField(service, "from", "no-reply@test.invalid");
@@ -138,6 +139,23 @@ class MailServiceErrorCodeTest {
         verify(redisTemplate).delete(RedisConstant.EMAIL_CODE_PREFIX + EMAIL);
         verify(abuseGuard).recordFailure();
         verify(abuseGuard, never()).recordSuccess();
+    }
+
+    @Test
+    void recipientRejectionDoesNotTripGlobalCircuit() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        doThrow(new MailSendException("recipient rejected"))
+                .when(mailSender).send(any(SimpleMailMessage.class));
+        MailService service = new MailService(mailSender, redisTemplate, abuseGuard);
+        ReflectionTestUtils.setField(service, "from", "no-reply@test.invalid");
+
+        BusinessException raised = assertThrows(BusinessException.class,
+                () -> service.sendCode(EMAIL, CLIENT_IP));
+
+        assertEquals(400, raised.getCode());
+        assertEquals("邮箱验证码发送失败，请检查邮箱地址后重试", raised.getMessage());
+        verify(redisTemplate).delete(RedisConstant.EMAIL_CODE_PREFIX + EMAIL);
+        verify(abuseGuard, never()).recordFailure();
     }
 
     private MailService serviceWithConsumeResult(Long result) {

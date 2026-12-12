@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const testDir = path.dirname(fileURLToPath(import.meta.url))
 
 test('注册发码 API 获取挑战并提交一次性验证字段', async () => {
   const origFetch = globalThis.fetch
@@ -32,4 +37,17 @@ test('注册发码 API 获取挑战并提交一次性验证字段', async () => 
   } finally {
     globalThis.fetch = origFetch
   }
+})
+
+test('注册页人机验证输入不会阻断后续注册提交', () => {
+  const source = fs.readFileSync(
+    path.resolve(testDir, '../src/views/LoginView.vue'),
+    'utf8',
+  )
+  const captchaInput = source
+    .split(/\r?\n/)
+    .find((line) => line.includes('class="form-input captcha-input"'))
+
+  assert.ok(captchaInput, '应存在人机验证输入框')
+  assert.ok(!/\brequired\b/.test(captchaInput), '人机验证只在发码时校验，不应给注册表单加 required')
 })

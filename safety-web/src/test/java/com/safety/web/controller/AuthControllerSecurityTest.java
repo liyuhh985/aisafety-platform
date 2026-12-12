@@ -13,6 +13,7 @@ import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.lang.reflect.Method;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -63,13 +64,14 @@ class AuthControllerSecurityTest {
                 userService, mailService, captchaService, jwtUtil, redisTemplate);
         SendCodeDTO dto = new SendCodeDTO();
         dto.setEmail("person@example.com");
-        dto.setCaptchaId("challenge-id");
+        String challengeId = UUID.randomUUID().toString();
+        dto.setCaptchaId(challengeId);
         dto.setCaptchaCode("AB12");
 
         controller.sendCode(dto, request);
 
         var order = inOrder(captchaService, mailService);
-        order.verify(captchaService).verifyAndConsume("challenge-id", "AB12");
+        order.verify(captchaService).verifyAndConsume(challengeId, "AB12");
         order.verify(mailService).sendCode("person@example.com", "203.0.113.8");
     }
 

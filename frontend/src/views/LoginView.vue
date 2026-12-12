@@ -52,7 +52,7 @@
         <div class="form-group">
           <label class="form-label">人机安全验证</label>
           <div class="captcha-row">
-            <input v-model="registerForm.captchaCode" type="text" class="form-input captcha-input" maxlength="8" placeholder="输入右侧字符" required />
+            <input v-model="registerForm.captchaCode" type="text" class="form-input captcha-input" maxlength="8" placeholder="输入右侧字符" />
             <button type="button" class="captcha-card" :disabled="captchaLoading" aria-label="刷新安全验证图片" @click="refreshCaptcha">
               <img v-if="captchaImage" :src="captchaImage" alt="安全验证图片" />
               <span v-else>{{ captchaLoading ? '加载中...' : '点击刷新' }}</span>

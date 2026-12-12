@@ -15,10 +15,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class CaptchaService {
+
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private static final RedisScript<Long> VERIFY_SCRIPT = new DefaultRedisScript<>(
             """
@@ -60,10 +64,14 @@ public class CaptchaService {
     }
 
     public void verifyAndConsume(String challengeId, String inputCode) {
-        String key = RedisConstant.CAPTCHA_PREFIX + challengeId;
+        if (challengeId == null || !UUID_PATTERN.matcher(challengeId).matches()) {
+            throw new BusinessException(400, "安全验证标识不合法");
+        }
         Long result = redisTemplate.execute(
                 VERIFY_SCRIPT,
-                List.of(key, key + ":attempts"),
+                List.of(
+                        RedisConstant.CAPTCHA_PREFIX + challengeId,
+                        RedisConstant.CAPTCHA_ATTEMPTS_PREFIX + challengeId),
                 normalizeAnswer(inputCode),
                 String.valueOf(RedisConstant.CAPTCHA_TTL_SECONDS),
                 String.valueOf(RedisConstant.CAPTCHA_MAX_ATTEMPTS));

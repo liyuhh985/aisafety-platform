@@ -49,7 +49,8 @@
 
 ## 验证方式
 
-- 命令：`.\mvnw.cmd test`
+- 命令：`.\mvnw.cmd test`（本地单元测试；同时编译 `*IT`）
+- 命令：`.\mvnw.cmd verify`（Docker 可用时运行 `AuthMailAbuseIT` 真实 Redis 脚本）
 - 命令：`npm test --prefix frontend`
 - 命令：`npm run build --prefix frontend`
 - 预期结果：Java 测试全绿，前端测试与构建通过。

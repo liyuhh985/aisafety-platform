@@ -8,6 +8,7 @@ public class RedisConstant {
     public static final String TOKEN_VERSION_PREFIX = KEY_PREFIX + "token:version:";
     public static final String EMAIL_CODE_PREFIX = KEY_PREFIX + "email_code:";
     public static final String CAPTCHA_PREFIX = KEY_PREFIX + "captcha:";
+    public static final String CAPTCHA_ATTEMPTS_PREFIX = KEY_PREFIX + "captcha_attempts:";
     public static final String RATE_LIMIT_PREFIX = KEY_PREFIX + "limit:";
     public static final String MAIL_ABUSE_PREFIX = KEY_PREFIX + "mail:";
     public static final String HAZARD_CACHE_PREFIX = KEY_PREFIX + "hazard:";
