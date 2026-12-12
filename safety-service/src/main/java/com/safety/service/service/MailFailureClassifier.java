@@ -34,10 +34,6 @@ final class MailFailureClassifier {
                 || throwable instanceof UnknownHostException) {
             return true;
         }
-        if (throwable instanceof SendFailedException || throwable instanceof AddressException) {
-            return false;
-        }
-
         String className = throwable.getClass().getName();
         if (className.endsWith(".MailConnectException")
                 || className.endsWith(".MailServerException")) {
@@ -45,6 +41,9 @@ final class MailFailureClassifier {
         }
         if (className.endsWith(".SMTPSendFailedException")) {
             return isTemporarySmtpFailure(throwable);
+        }
+        if (throwable instanceof SendFailedException || throwable instanceof AddressException) {
+            return false;
         }
 
         if (throwable instanceof MailSendException mailSendException) {
@@ -64,11 +63,13 @@ final class MailFailureClassifier {
         }
 
         Throwable cause = throwable.getCause();
-        if (cause instanceof SendFailedException || cause instanceof AddressException) {
-            return false;
-        }
-        if (cause != null && isInfrastructureFailure(cause, seen)) {
-            return true;
+        if (cause != null) {
+            if (isInfrastructureFailure(cause, seen)) {
+                return true;
+            }
+            if (cause instanceof SendFailedException || cause instanceof AddressException) {
+                return false;
+            }
         }
         return throwable instanceof MailException;
     }
