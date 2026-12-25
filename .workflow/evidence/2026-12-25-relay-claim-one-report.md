@@ -14,7 +14,7 @@
 - 任务分支：`codex/fix-relay-claim-one`
 - 工作树：独立临时 worktree（仓库外）
 - PR：https://github.com/liyuhh985/aisafety-platform/pull/74（commit `4af7734`）
-- 合并 commit：`da2789a3c274dc5d12f69b78d06009aa5379af3d`（PR #74）
+- 合并 commit：`da2789a3c274dc5d12f69b78d06009aa5379af3d`（PR #74）；收尾文档合并 `75946d2`（PR #76）
 - 本地分支：已删除
 - 远端分支：已删除
 - 工作树：已移除
