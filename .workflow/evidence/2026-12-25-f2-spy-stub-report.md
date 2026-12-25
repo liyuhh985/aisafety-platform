@@ -3,9 +3,9 @@
 ## 完成情况
 
 - 目标：修复 `HazardCreateFaultInjectionIT.f2` 偶发未进入 3 次重试的问题。
-- 根因：`HazardCreateFaultInjectionIT` 与同 JVM 其他 `@SpringBootTest` 类共享默认队列及 Spring 测试上下文；在失败日志中，f2 的 `doThrow` 未稳定生效，真实 `hazardService.createAi` 直接成功并写入 `hazard_id=18`，随后等待 3 次调用超时。另外前序用例对 `@SpyBean` 的调用/桩状态会残留到下一个用例。
+- 根因：`HazardCreateFaultInjectionIT` 与同 JVM 其他 `@SpringBootTest` 类共享默认 MQ topology/队列；在失败日志中，f2 的 `doThrow` 未稳定生效，真实 `hazardService.createAi` 直接成功并写入 `hazard_id=18`，随后等待 3 次调用超时。PR #75 首轮只隔离 queue 后，仍因 exchange/routing-key 共享导致消息扇出到多个队列，出现 SUCCESS/FAILED 回执混入，进一步确认必须隔离整组 topology；同时每个用例前重置 `@SpyBean` 状态。
 - 改动：
-  - `HazardCreateFaultInjectionIT` 的 `@SpringBootTest` 指定独立队列：`hazard.create.request.q.injection-it`、`hazard.create.dlq.injection-it`、`hazard.create.result.q.injection-it`；
+  - `HazardCreateFaultInjectionIT` 的 `@SpringBootTest` 隔离整组 MQ topology：exchange `hazard.create.exchange.injection-it`、DLX `hazard.create.dlx.injection-it`、queue `hazard.create.request.q.injection-it`、routing-key `hazard.create.requested.injection-it`、dlq `hazard.create.dlq.injection-it`、result-queue `hazard.create.result.q.injection-it`、result-routing-key `hazard.create.result.injection-it`；
   - `warmUpCreateConsumer()` 开始时对 `hazardService` 执行 `Mockito.reset`，保证每个用例前 SpyBean 桩与调用记录干净。
 - 完成时间：2026-12-25
 

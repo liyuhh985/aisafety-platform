@@ -46,9 +46,13 @@ import static org.mockito.Mockito.verify;
  * 3. F3：缺失 requestId 的毒丸消息直入 DLQ，不进入无效重试循环。
  */
 @SpringBootTest(classes = SafetyApplication.class, properties = {
+        "hazard.create.exchange=hazard.create.exchange.injection-it",
+        "hazard.create.dlx=hazard.create.dlx.injection-it",
         "hazard.create.queue=hazard.create.request.q.injection-it",
+        "hazard.create.routing-key=hazard.create.requested.injection-it",
         "hazard.create.dlq=hazard.create.dlq.injection-it",
-        "hazard.create.result-queue=hazard.create.result.q.injection-it"
+        "hazard.create.result-queue=hazard.create.result.q.injection-it",
+        "hazard.create.result-routing-key=hazard.create.result.injection-it"
 })
 class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
 
