@@ -14,10 +14,10 @@
 - 任务分支：`codex/fix-relay-claim-one`
 - 工作树：独立临时 worktree（仓库外）
 - PR：https://github.com/liyuhh985/aisafety-platform/pull/74（commit `4af7734`）
-- 合并 commit：待合入后补充
-- 本地分支：待合并后删除
-- 远端分支：待合并后删除
-- 工作树：待合并后移除
+- 合并 commit：`da2789a3c274dc5d12f69b78d06009aa5379af3d`（PR #74）
+- 本地分支：已删除
+- 远端分支：已删除
+- 工作树：已移除
 
 ## 验证证据
 
@@ -27,7 +27,7 @@
   - 结果：`1192 passed, 3 skipped, 6 subtests passed in 30.83s`
 - GitHub Actions（同提交 `4af7734`）：
   - push 事件 `CI Pipeline` `51770944884`：全绿（Java Unit & Testcontainers IT、Python Offline Deterministic Suite、Frontend Build & Test 全通过）。
-  - PR 事件 `CI Pipeline` `51770983131`：Python / Frontend / Docs / GitGuardian 通过；Java job 连续 3 次在既有 `HazardCreateFaultInjectionIT.f2RetriesExhaustedPublishesFailedWithTraceAndRoutesToDlq` 等待 10s 超时失败，属于 `.workflow/project-status.md` 已记录的 MQ 时序偶发问题，与本改动无关。
+  - 合并前经 PR #75 修复 `HazardCreateFaultInjectionIT.f2`（隔离 MQ topology + reset SpyBean）后，PR #74 最终提交 `8a84103` 的 push/PR 两条 CI 全绿（Java IT 1m23s / 1m06s，Python、Frontend、Docs、GitGuardian 全通过）。
 - 证据路径：本文件、`.workflow/task-contracts/2026-12-25-relay-claim-one.md`
 
 ## 审查结论
@@ -40,8 +40,7 @@
 
 ## 未完成或后续
 
-- 推送并创建 PR，等待 CI 与合并。
-- 合并后删除本地/远端分支与临时工作树。
+- 无。
 
 ## 停止条件检查
 
