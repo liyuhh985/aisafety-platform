@@ -14,9 +14,9 @@
 - 基线：`origin/main@9ffd00c6d4dd784fd7219a9674abeba822a3b0f9`
 - 任务分支：`codex/fix-f2-spy-stub`
 - PR：https://github.com/liyuhh985/aisafety-platform/pull/75（commit `d24b48f`）
-- 合并 commit：待补充
-- 本地分支：待合并后删除
-- 远端分支：待合并后删除
+- 合并 commit：`64d21db5c768f2c003e5128f9173c3562517253b`（PR #75）
+- 本地分支：已删除
+- 远端分支：已删除
 
 ## 验证证据
 
@@ -35,7 +35,7 @@
 
 ## 未完成或后续
 
-- 推送分支、创建 PR、等待 CI 验证。
+- 无。
 
 ## 停止条件检查
 
