@@ -13,7 +13,8 @@
 - 基线：`origin/main@9ffd00c6d4dd784fd7219a9674abeba822a3b0f9`
 - 任务分支：`codex/fix-relay-claim-one`
 - 工作树：独立临时 worktree（仓库外）
-- 合并 commit / PR：待合入后由 GitHub PR 补充
+- PR：https://github.com/liyuhh985/aisafety-platform/pull/74（commit `4af7734`）
+- 合并 commit：待合入后补充
 - 本地分支：待合并后删除
 - 远端分支：待合并后删除
 - 工作树：待合并后移除
@@ -24,6 +25,9 @@
   - 结果：`36 passed in 0.69s`
 - 命令：`python -m pytest -q ai-module/tests --ignore=ai-module/tests/test_memory_store.py`
   - 结果：`1192 passed, 3 skipped, 6 subtests passed in 30.83s`
+- GitHub Actions（同提交 `4af7734`）：
+  - push 事件 `CI Pipeline` `51770944884`：全绿（Java Unit & Testcontainers IT、Python Offline Deterministic Suite、Frontend Build & Test 全通过）。
+  - PR 事件 `CI Pipeline` `51770983131`：Python / Frontend / Docs / GitGuardian 通过；Java job 连续 3 次在既有 `HazardCreateFaultInjectionIT.f2RetriesExhaustedPublishesFailedWithTraceAndRoutesToDlq` 等待 10s 超时失败，属于 `.workflow/project-status.md` 已记录的 MQ 时序偶发问题，与本改动无关。
 - 证据路径：本文件、`.workflow/task-contracts/2026-12-25-relay-claim-one.md`
 
 ## 审查结论

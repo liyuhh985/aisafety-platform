@@ -123,4 +123,6 @@
 - 任务分支：`codex/fix-relay-claim-one`（基线 `origin/main` = `9ffd00c`），契约：`.workflow/task-contracts/2026-12-25-relay-claim-one.md`
 - 目标：`RelayWorker.run_once` 去掉批量 `_claim_batch` 及部分命中回退重领，改为逐条 `_claim` 独立条件更新，仅投递本轮实际领取成功的行。
 - 证据：`.workflow/evidence/2026-12-25-relay-claim-one-report.md`
-- 下一步：完成验证与合并收尾，删除本地/远端任务分支与临时工作树。
+- 验证：`test_hazard_create_queue.py` 36 passed；离线全量 1192 passed, 3 skipped, 6 subtests passed；只读审查 Ready。
+- PR #74 已创建；同提交 push 事件 CI 全绿，PR 事件 Java job 命中既有 `HazardCreateFaultInjectionIT.f2` MQ 时序偶发失败（Python/Frontend/Docs/GitGuardian 通过）。
+- 下一步：确认合并 PR #74（或先单独评估 `f2` 稳定性），合并后删除本地/远端 `codex/fix-relay-claim-one` 并移除临时工作树。
