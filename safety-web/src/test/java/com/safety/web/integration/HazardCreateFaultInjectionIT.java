@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
@@ -44,7 +45,11 @@ import static org.mockito.Mockito.verify;
  * 2. F2：消费异常重试 3 次耗尽后触发 MessageRecoverer，保留 X-Trace-Id 发送 FAILED 回执且原消息入 DLQ；
  * 3. F3：缺失 requestId 的毒丸消息直入 DLQ，不进入无效重试循环。
  */
-@SpringBootTest(classes = SafetyApplication.class)
+@SpringBootTest(classes = SafetyApplication.class, properties = {
+        "hazard.create.queue=hazard.create.request.q.injection-it",
+        "hazard.create.dlq=hazard.create.dlq.injection-it",
+        "hazard.create.result-queue=hazard.create.result.q.injection-it"
+})
 class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
 
     @Autowired
@@ -93,6 +98,7 @@ class HazardCreateFaultInjectionIT extends AbstractContainerSupport {
     }
 
     private void warmUpCreateConsumer() {
+        reset(hazardService);
         String requestId = "req-it-warmup-" + UUID.randomUUID().toString().substring(0, 8);
         HazardCreateMessage payload = new HazardCreateMessage();
         payload.setRequestId(requestId);

@@ -108,3 +108,12 @@
 - 验证：Java 212 项单测全过，前端 33 项测试和 Vite 构建通过；只读审查最终 Ready。
 - 已推送 Draft PR #68；CI Run `48984513791` 与 `48984481211` 全绿，包含 Java Testcontainers IT。
 - 已完成：PR #68 合并到 `main@2c5ce29`，主分支 CI `48985528521` 全绿；后端与前端的生产发布、健康检查和真实发码冒烟均通过。
+
+## Testcontainers F2 偶发失败稳定化（2026-12-25）
+
+- 任务分支：`codex/fix-f2-spy-stub`（基线 `origin/main` = `9ffd00c`），契约：`.workflow/task-contracts/2026-12-25-f2-spy-stub.md`
+- 根因：`HazardCreateFaultInjectionIT` 与同 JVM 的 `@SpringBootTest` 用例共享默认队列/上下文，且 `@SpyBean` Mockito 状态会在用例间残留，导致 f2 的 `doThrow` 未稳定生效、真实 `createAi` 成功。
+- 修复：为该 IT 配置独立队列名，并在 `@BeforeEach` warm-up 前 `reset(hazardService)`。
+- 验证：`./mvnw -B -DskipTests test -pl safety-web -am` 本地编译通过；等待 CI 真实容器验证。
+- 证据：`.workflow/evidence/2026-12-25-f2-spy-stub-report.md`
+- 下一步：PR CI 全绿后先合并本修复，再合并 PR #74。
