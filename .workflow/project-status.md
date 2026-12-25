@@ -112,8 +112,17 @@
 ## Testcontainers F2 偶发失败稳定化（2026-12-25）
 
 - 任务分支：`codex/fix-f2-spy-stub`（基线 `origin/main` = `9ffd00c`），契约：`.workflow/task-contracts/2026-12-25-f2-spy-stub.md`
-- 根因：`HazardCreateFaultInjectionIT` 与同 JVM 的 `@SpringBootTest` 用例共享默认队列/上下文，且 `@SpyBean` Mockito 状态会在用例间残留，导致 f2 的 `doThrow` 未稳定生效、真实 `createAi` 成功。
-- 修复：为该 IT 配置独立队列名，并在 `@BeforeEach` warm-up 前 `reset(hazardService)`。
+- 根因：`HazardCreateFaultInjectionIT` 与同 JVM 的 `@SpringBootTest` 用例共享默认 MQ topology/队列/上下文，且 `@SpyBean` Mockito 状态会在用例间残留，导致 f2 的 `doThrow` 未稳定生效、真实 `createAi` 成功。
+- 修复：为该 IT 隔离整组 MQ topology 名称，并在 `@BeforeEach` warm-up 前 `reset(hazardService)`。
 - 验证：`./mvnw -B -DskipTests test -pl safety-web -am` 本地编译通过；PR #75 的 PR/push 两条 CI 全绿（Java IT 1m19s / 1m40s）。
+- 已完成：PR #75 合并到 `main@64d21db`。
 - 证据：`.workflow/evidence/2026-12-25-f2-spy-stub-report.md`
-- 下一步：合并 PR #75 后同步 #74 分支并重跑 CI，再合并 #74。
+
+## Outbox Relay 逐条 Claim 收敛（2026-12-25）
+
+- 任务分支：`codex/fix-relay-claim-one`（基线 `origin/main` = `9ffd00c`），契约：`.workflow/task-contracts/2026-12-25-relay-claim-one.md`
+- 目标：`RelayWorker.run_once` 去掉批量 `_claim_batch` 及部分命中回退重领，改为逐条 `_claim` 独立条件更新，仅投递本轮实际领取成功的行。
+- 证据：`.workflow/evidence/2026-12-25-relay-claim-one-report.md`
+- 验证：`test_hazard_create_queue.py` 36 passed；离线全量 1192 passed, 3 skipped, 6 subtests passed；只读审查 Ready。
+- PR #74 已创建；同提交 push 事件 CI 全绿，PR 事件 Java job 命中既有 `HazardCreateFaultInjectionIT.f2` MQ 时序偶发失败（Python/Frontend/Docs/GitGuardian 通过）。
+- 下一步：确认合并 PR #74（或先单独评估 `f2` 稳定性），合并后删除本地/远端 `codex/fix-relay-claim-one` 并移除临时工作树。

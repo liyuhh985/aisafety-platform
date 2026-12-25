@@ -404,10 +404,7 @@ class RelayWorker:
             if not rows:
                 return 0
 
-            row_ids = [row[0] for row in rows]
-            claimed_ids = self._claim_batch(conn, row_ids)
-            if len(claimed_ids) != len(row_ids):
-                claimed_ids = [rid for rid in row_ids if self._claim(conn, rid)]
+            claimed_ids = {row[0] for row in rows if self._claim(conn, row[0])}
 
             successes = []
             for row_id, request_id, payload, retry_count in rows:
@@ -461,25 +458,6 @@ class RelayWorker:
             claimed = cur.rowcount == 1
         conn.commit()
         return claimed
-
-    def _claim_batch(self, conn, row_ids) -> list:
-        if not row_ids:
-            return []
-        placeholders = ",".join(["%s"] * len(row_ids))
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE ai_hazard_create_outbox "
-                "SET status = %s, locked_at = NOW() "
-                "WHERE id IN (" + placeholders + ") "
-                "  AND ((status IN (%s, %s) AND next_retry_time <= NOW()) "
-                "    OR (status = %s AND locked_at < DATE_SUB(NOW(), INTERVAL %s SECOND))) "
-                "  AND retry_count < %s",
-                (OB_PUBLISHING, *row_ids, OB_PENDING, OB_RETRY, OB_PUBLISHING,
-                 self.stale_seconds, self.max_retry),
-            )
-            claimed = cur.rowcount == len(row_ids)
-        conn.commit()
-        return list(row_ids) if claimed else []
 
     def _mark_published(self, conn, row_id, request_id) -> None:
         self._mark_published_batch(conn, [(row_id, request_id)])

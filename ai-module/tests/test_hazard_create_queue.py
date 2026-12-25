@@ -265,6 +265,41 @@ def test_relay_publishes_and_marks_published():
     assert conn.sql_containing("UPDATE ai_hazard_create_request SET status = %s")
 
 
+def test_relay_claims_each_row_individually_and_publishes_only_claimed(monkeypatch):
+    rows = [
+        (1, "req-1", '{"requestId":"req-1"}', 0),
+        (2, "req-2", '{"requestId":"req-2"}', 0),
+        (3, "req-3", '{"requestId":"req-3"}', 0),
+    ]
+    conn = FakeConn(claimable=rows)
+    pub = FakePublisher()
+    worker = q.RelayWorker(pub)
+    claim_calls = []
+
+    def fake_claim_one(c, row_id):
+        assert c is conn
+        claim_calls.append(row_id)
+        return row_id in (1, 3)  # row 2 taken by another relay
+
+    monkeypatch.setattr(worker, "_claim", fake_claim_one)
+
+    published = worker.run_once(connect=lambda: conn)
+
+    assert claim_calls == [1, 2, 3]
+    assert published == 2
+    assert [call[2] for call in pub.calls] == ["req-1", "req-3"]
+    claim_updates = conn.sql_containing("SET status = %s, locked_at = NOW()")
+    assert not any("WHERE id IN" in sql for sql, _ in claim_updates)
+    published_updates = conn.sql_containing(
+        "SET status = %s, locked_at = NULL, last_error = NULL")
+    assert published_updates, "expected batch mark published for claimed rows"
+    assert published_updates[0][1] == (q.OB_PUBLISHED, 1, 3)
+
+
+def test_relay_has_no_batch_claim_api():
+    assert not hasattr(q.RelayWorker, "_claim_batch")
+
+
 def test_relay_retries_when_publish_fails():
     row = (1, "req-x", "{}", 0)
     conn = FakeConn(claimable=[row])
