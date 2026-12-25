@@ -13,7 +13,7 @@
 
 - 基线：`origin/main@9ffd00c6d4dd784fd7219a9674abeba822a3b0f9`
 - 任务分支：`codex/fix-f2-spy-stub`
-- PR：待创建后补充
+- PR：https://github.com/liyuhh985/aisafety-platform/pull/75（commit `d24b48f`）
 - 合并 commit：待补充
 - 本地分支：待合并后删除
 - 远端分支：待合并后删除
@@ -22,7 +22,7 @@
 
 - 本地命令：`./mvnw -B -DskipTests test -pl safety-web -am`
   - 结果：`BUILD SUCCESS`
-- CI 结果：待推送后补充
+- CI 结果（commit `d24b48f`）：PR 事件 `51776821075` 与 push 事件 `51776815770` 全部通过，`Java Unit & Testcontainers IT` 分别 1m19s / 1m40s 通过。
 - 证据路径：本文件、`.workflow/task-contracts/2026-12-25-f2-spy-stub.md`
 
 ## 审查结论
